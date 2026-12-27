@@ -2,6 +2,8 @@
 
 **Dashboard Visualisasi Interaktif Persebaran dan Karakteristik Gempa Bumi di Indonesia Tahun 2023–2025**
 
+**[Buka SeismoNusa](https://seismonusa.vercel.app/)**
+
 CAK4XBB3 · Data Visualization · Faculty of Informatics · Telkom University
 
 **Anggota Kelompok**
