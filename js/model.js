@@ -76,11 +76,11 @@ export function classifier(geo) {
     return winner;
   };
 }
-export function normalize(raw, geo) {
+export function normalize(raw, geo, codes = null) {
   if (raw?.type !== 'FeatureCollection' || !Array.isArray(raw.features) || geo?.features?.length !== 5)
     throw Error('GeoJSON');
   const ids = new Set(),
-    assign = classifier(geo);
+    assign = codes ? null : classifier(geo);
   const q = {
       total: raw.features.length,
       duplicates: 0,
@@ -93,9 +93,13 @@ export function normalize(raw, geo) {
       annual: {},
     },
     events = [];
-  const fields = unique(raw.features.flatMap((f) => Object.keys(f?.properties || {})));
+  const allFields = new Set();
+  for (const feature of raw.features) {
+    for (const key of Object.keys(feature?.properties || {})) allFields.add(key);
+  }
+  const fields = [...allFields];
   for (const key of fields) q.missing[key] = 0;
-  for (const f of raw.features) {
+  for (const [sourceIndex, f] of raw.features.entries()) {
     const p = f?.properties || {},
       id = f?.id;
     for (const key of fields)
@@ -128,7 +132,7 @@ export function normalize(raw, geo) {
       continue;
     }
     const xy = [lon, lat],
-      region = assign(xy);
+      region = codes ? codes[sourceIndex] : assign(xy);
     if (region == null) throw Error('Region');
     events.push({
       ...p,
@@ -171,10 +175,30 @@ export const during = (e, f) =>
   (!f.start || e.date >= f.start) &&
   (!f.end || e.date <= f.end) &&
   ['month', 'quarter', 'semester', 'ym', 'date'].every((k) => f[k] == null || e[k] == f[k]);
-export const calendar = (f) => days.filter((d) => during(d, f));
+let lastPeriod, lastDays;
+export function calendar(f) {
+  const key = JSON.stringify([f.years, f.month, f.quarter, f.semester, f.start, f.end, f.ym, f.date]);
+  if (key !== lastPeriod) {
+    lastPeriod = key;
+    lastDays = days.filter((d) => during(d, f));
+  }
+  return lastDays;
+}
 export const matches = (e, v) =>
   [e.id, e.place, e.lon, e.lat].some((x) => String(x).toLowerCase().includes(v.toLowerCase()));
 export function select(events, f = {}) {
+  const area = f.area;
+  const box = area?.kind === 'rect' ? bounds(area.points) : null;
+  const poly =
+    area?.kind === 'polygon'
+      ? { type: 'Polygon', coordinates: [[...area.points, area.points[0]]] }
+      : null;
+  const inside = box
+    ? ([x, y]) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]
+    : poly
+      ? (xy) => pip(xy, poly)
+      : (xy) => inArea(xy, area);
+
   return events.filter(
     (e) =>
       during(e, f) &&
@@ -186,7 +210,7 @@ export function select(events, f = {}) {
       (!f.query || matches(e, f.query)) &&
       (!f.id || e.id.toLowerCase().includes(f.id.toLowerCase())) &&
       (!f.hidden || !f.hidden.values.includes(String(e[f.hidden.key]))) &&
-      inArea(e.xy, f.area),
+      (!area || inside(e.xy)),
   );
 }
 export function counts(arr, key, bins) {
@@ -194,7 +218,16 @@ export function counts(arr, key, bins) {
   for (const e of arr) map.set(e[key], (map.get(e[key]) || 0) + 1);
   return bins.map((b) => map.get(b) || 0);
 }
+// A filtered selection keeps its identity until the next filter change.
+const distributionCache = new WeakMap();
 export function describe(arr, key) {
+  if (arr.length < 100) return distribution(arr, key);
+  if (!distributionCache.has(arr)) distributionCache.set(arr, new Map());
+  const summaries = distributionCache.get(arr);
+  if (!summaries.has(key)) summaries.set(key, distribution(arr, key));
+  return summaries.get(key);
+}
+function distribution(arr, key) {
   const a = arr
       .map((e) => e[key])
       .filter(Number.isFinite)
@@ -233,7 +266,15 @@ export function correlation(arr) {
     ),
   );
 }
-export const ranked = (a) => [...a].sort((a, b) => b.mag - a.mag || b.time - a.time);
+const rankings = new WeakMap();
+export function ranked(a) {
+  if (!rankings.has(a))
+    rankings.set(
+      a,
+      [...a].sort((a, b) => b.mag - a.mag || b.time - a.time),
+    );
+  return rankings.get(a);
+}
 export const difference = (a, b) =>
   Number.isFinite(a) && Number.isFinite(b) ? [b - a, a ? ((b - a) * 100) / a : null] : [null, null];
 export const frequency = (a, f) => (calendar(f).length ? a.length / calendar(f).length : null);

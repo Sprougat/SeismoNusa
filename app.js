@@ -35,11 +35,20 @@ import {
   periodTitle,
   reduced,
 } from './js/core.js';
+import { regionCodes } from './js/regions.js';
 import { routes, routeIcons, defaults } from './js/config.js';
 import { select, years, normalize, timing, calendar } from './js/model.js';
 import { landing, geography, mountLanding, intro } from './js/atlas.js';
 import { mountChart } from './js/charts.js';
-import { overview, analytics, explorer, about, dataEvents, dashboardEvents } from './js/pages.js';
+import {
+  updatePanels,
+  overview,
+  analytics,
+  explorer,
+  about,
+  dataEvents,
+  dashboardEvents,
+} from './js/pages.js';
 import {
   keys,
   filters,
@@ -146,8 +155,10 @@ s.go = (r, f = s.filters, p = {}, keep = false) => {
   const shared = s.route === 'overview' && r === 'map' && !reduced() && document.startViewTransition;
   const update = () => {
     if (location.hash !== next) history.pushState(null, '', next);
+    const same =
+      keep && r === s.route && p.tab === s.params.tab && ['overview', 'analytics'].includes(r);
     parse();
-    render(keep);
+    if (!same || !updateDashboard()) render(keep);
   };
   if (shared) document.startViewTransition(update);
   else update();
@@ -187,7 +198,23 @@ function menu() {
     'drawer',
   );
 }
+let preview;
+function updateDashboard() {
+  const plots = $$('main canvas[data-chart]').map((canvas) => window.Chart?.getChart(canvas));
+  if (!plots.length || plots.some((c) => !c?.refreshSeries)) return false;
+  const rows = select(s.events, s.filters);
+  if (!rows.length) return false;
+  close();
+  s.rows = rows;
+  header();
+  updatePanels();
+  preview?.set(rows, s.filters.area);
+  for (const plot of plots) plot.refreshSeries(rows);
+  save('session', url());
+  return true;
+}
 function render(keep = false) {
+  preview = null;
   close();
   for (const fn of s.clean.splice(0)) fn();
   appearance();
@@ -203,7 +230,7 @@ function render(keep = false) {
     switch (s.route) {
       case 'overview':
         if (s.rows.length) {
-          map2d($('.map-preview canvas'), s.rows, { preview: true, area: s.filters.area });
+          preview = map2d($('.map-preview canvas'), s.rows, { preview: true, area: s.filters.area });
           dashboardEvents();
         }
         break;
@@ -403,18 +430,40 @@ function failure() {
 async function loadChart() {
   if (window.Chart) return;
   const cdn = $('#chartcdn');
-  await new Promise((resolve) => {
-    cdn.addEventListener('load', resolve);
-    cdn.addEventListener('error', resolve);
-    setTimeout(resolve, 700);
-  });
-  if (!window.Chart)
+  if (!cdn.dataset.failed && navigator.onLine !== false)
     await new Promise((resolve) => {
-      const tag = document.createElement('script');
-      tag.src = './vendor/chart.js';
-      tag.onload = tag.onerror = resolve;
-      document.head.append(tag);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 380);
+      cdn.addEventListener('load', done, { once: true });
+      cdn.addEventListener('error', done, { once: true });
     });
+  if (window.Chart) return;
+  await new Promise((resolve) => {
+    const fallback = document.createElement('script');
+    fallback.src = './vendor/chart.js';
+    fallback.onload = fallback.onerror = resolve;
+    document.head.append(fallback);
+  });
+  // A late CDN response must not replace the registry of already mounted charts.
+  const active = window.Chart;
+  if (active) cdn.addEventListener('load', () => (window.Chart = active), { once: true });
+}
+function warmOffline() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.ready
+    .then(() => {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const warm = () => navigator.serviceWorker.controller?.postMessage('warm');
+          if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 700 });
+          else setTimeout(warm, 80);
+        }),
+      );
+    })
+    .catch(() => {});
 }
 async function init() {
   appearance();
@@ -423,12 +472,23 @@ async function init() {
     if (!r.ok) throw Error(name);
     return r.json();
   };
-  const [raw, geo] = await Promise.all([fetchFile('earthquakes'), fetchFile('regions'), loadChart()]);
-  Object.assign(s, normalize(raw, geo), { geo, shapes: geography(geo) });
+  s.chartReady = loadChart().finally(() => {
+    s.chartReady = null;
+  });
+  const [raw, geo, index] = await Promise.all([
+    fetchFile('earthquakes'),
+    fetchFile('regions'),
+    fetch('./data/region-index.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  ]);
+  const codes = await regionCodes(raw, geo, index);
+  Object.assign(s, normalize(raw, geo, codes), { geo, shapes: geography(geo) });
   if (!s.events.length) throw Error('GeoJSON');
   if (!location.hash) history.replaceState(null, '', read('session', '#/'));
+  if (!['#/', '#/about', '#/data', '#/map'].includes(location.hash.split('?')[0])) await s.chartReady;
   loadRoute();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  warmOffline();
   window.addEventListener('hashchange', loadRoute);
   matchMedia('(prefers-color-scheme:dark)').onchange = () => {
     if (pref.theme === 'auto') refresh();

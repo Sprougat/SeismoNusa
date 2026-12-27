@@ -302,9 +302,21 @@ function drawExtras(c, d) {
 }
 export function mountChart(canvas, key, a, opts = {}) {
   if (!canvas) return;
-  const f = opts.filters ?? s.filters,
-    d = opts.data || spec(key, a, f),
-    panel = canvas.closest('.panel'),
+  if (s.chartReady) {
+    let chart,
+      disposed = false;
+    s.chartReady.then(() => {
+      if (!disposed && canvas.isConnected) chart = mountChart(canvas, key, a, opts);
+    });
+    return {
+      destroy() {
+        disposed = true;
+        chart?.destroy();
+      },
+    };
+  }
+  let d = opts.data || spec(key, a, opts.filters ?? s.filters);
+  const panel = canvas.closest('.panel'),
     root = canvas.parentElement,
     title = opts.title || titles()[key] || key,
     compact = opts.story || opts.landing;
@@ -345,26 +357,27 @@ export function mountChart(canvas, key, a, opts = {}) {
     if (opts.landing) go('analytics', patch);
     else filter(patch);
   }
-  const datasets = d.datasets.map((ds, i) => {
-    const col = opts.story ? ink : colors[i % colors.length];
-    return {
-      borderColor: circular ? paper : col,
-      borderWidth: scatter ? 1 : d.type === 'bar' ? 0 : 2,
-      barPercentage: 0.86,
-      categoryPercentage: 0.86,
-      backgroundColor:
-        circular || key === 'magnitude'
-          ? key === 'magnitude'
-            ? palette
-            : colors
-          : col + (d.type === 'line' ? '16' : scatter ? '99' : 'da'),
-      pointRadius: d.labels?.length > 80 ? 0 : scatter ? 2.8 : compact ? 1 : 3,
-      pointHitRadius: 6,
-      tension: 0.16,
-      fill: d.type === 'line' && d.datasets.length === 1,
-      ...ds,
-    };
-  });
+  const makeDatasets = () =>
+    d.datasets.map((ds, i) => {
+      const col = opts.story ? ink : colors[i % colors.length];
+      return {
+        borderColor: circular ? paper : col,
+        borderWidth: scatter ? 1 : d.type === 'bar' ? 0 : 2,
+        barPercentage: 0.86,
+        categoryPercentage: 0.86,
+        backgroundColor:
+          circular || key === 'magnitude'
+            ? key === 'magnitude'
+              ? palette
+              : colors
+            : col + (d.type === 'line' ? '16' : scatter ? '99' : 'da'),
+        pointRadius: d.labels?.length > 80 ? 0 : scatter ? 2.8 : compact ? 1 : 3,
+        pointHitRadius: 6,
+        tension: 0.16,
+        fill: d.type === 'line' && d.datasets.length === 1,
+        ...ds,
+      };
+    });
   const formatX = (v) => (d.dates ? new Date(v).toISOString().slice(0, 10) : v);
   const ticks = {
     color: ink,
@@ -388,7 +401,7 @@ export function mountChart(canvas, key, a, opts = {}) {
   }
   const chart = new Chart(canvas, {
     type: d.type,
-    data: { labels: d.labels, datasets },
+    data: { labels: d.labels, datasets: makeDatasets() },
     plugins: [
       {
         id: 'paper',
@@ -407,7 +420,7 @@ export function mountChart(canvas, key, a, opts = {}) {
       maintainAspectRatio: false,
       locale: lang(),
       color: ink,
-      animation: reduced() ? false : { duration: opts.passive ? 0 : 650 },
+      animation: reduced() ? false : { duration: opts.passive ? 0 : 380 },
       interaction: { mode: 'nearest', intersect: true },
       onClick: (_, items) => {
         if (!moved && items.length)
@@ -477,6 +490,34 @@ export function mountChart(canvas, key, a, opts = {}) {
     });
   }
   if (!panel || opts.passive) return chart;
+  chart.refreshSeries = (rows) => {
+    chart.stop();
+    chart.setActiveElements([]);
+    chart.tooltip?.setActiveElements([], { x: 0, y: 0 });
+    chart.cursor = null;
+    moved = false;
+    d = spec(key, rows, s.filters);
+    const prev = new Map(chart.data.datasets.map((ds) => [ds.label, ds]));
+    chart.data.labels = d.labels || [];
+    chart.data.datasets = makeDatasets().map((ds, i) => {
+      if (chart.config.type !== d.type) {
+        ds.borderWidth = chart.config.type === 'bar' ? 0 : 2;
+        ds.backgroundColor = chart.config.type === 'bar' ? colors[i] : colors[i] + '22';
+      }
+      return Object.assign(prev.get(ds.label) || {}, ds);
+    });
+    if (!circular) {
+      const { x, y } = chart.options.scales;
+      x.min = x.max = undefined;
+      if (d.boxes) {
+        const boxes = d.boxes.filter((v) => v.count);
+        y.suggestedMin = Math.min(...boxes.map((v) => v.min));
+        y.suggestedMax = Math.max(...boxes.map((v) => v.max));
+      }
+    }
+    if (chart.options.animation) chart.options.animation.duration = 165;
+    chart.update();
+  };
   const head = $('.actions', panel);
   const handle = (k, fn) => {
     const el = $('[data-act=' + k + ']', panel);
@@ -532,15 +573,19 @@ export function mountChart(canvas, key, a, opts = {}) {
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove = (e) => {
-    if (!scatter)
-      for (const c of charts)
+    if (!scatter) {
+      const index = at(e.offsetX);
+      for (const c of charts) {
+        const labels = c.data.labels;
         if (
-          c.data.labels === d.labels ||
-          (c.data.labels?.length === d.labels.length && c.data.labels[0] === d.labels[0])
+          c.cursor !== index &&
+          (labels === d.labels || (labels?.length === d.labels.length && labels[0] === d.labels[0]))
         ) {
-          c.cursor = at(e.offsetX);
+          c.cursor = index;
           c.draw();
         }
+      }
+    }
     if (start && Math.abs(start[0] - e.offsetX) > 6) moved = true;
   };
   canvas.onpointerleave = () => {
@@ -551,7 +596,10 @@ export function mountChart(canvas, key, a, opts = {}) {
       }
   };
   canvas.onpointerup = (e) => {
-    if (!start || !moved) return;
+    if (!start || !moved) {
+      start = null;
+      return;
+    }
     const [px, min, max] = start,
       l = at(px),
       r = at(e.offsetX);
@@ -576,12 +624,16 @@ export function calendarView() {
   const dates = calendar(s.filters).map((x) => x.date),
     n = counts(s.rows, 'date', dates),
     max = Math.max(...n, 1);
-  return `<section class="panel full"><h3>${titles().calendar}</h3><small>${t('Lebih pekat berarti lebih banyak gempa', 'Darker cells indicate more events')} · 0 – ${max}</small><div class="cal">${unique(
-    dates.map((x) => x.slice(0, 7)),
-  )
-    .map(
-      (m) =>
-        `<div><b>${m}</b>${dates.map((d, i) => (d.startsWith(m) ? `<button data-act="day:${d}" title="${d} · ${n[i]}" aria-label="${d} · ${n[i]}" style="grid-column:${+d.slice(-2) + 1};background:rgba(195,89,51,${0.05 + (0.95 * n[i]) / max})"></button>` : '')).join('')}</div>`,
-    )
-    .join('')}</div></section>`;
+  const months = new Map();
+  dates.forEach((d, i) => {
+    const m = d.slice(0, 7),
+      title = d + ' · ' + n[i];
+    if (!months.has(m)) months.set(m, []);
+    months
+      .get(m)
+      .push(
+        `<button data-act="day:${d}" title="${title}" aria-label="${title}" style="grid-column:${+d.slice(-2) + 1};background:rgba(195,89,51,${0.05 + (0.95 * n[i]) / max})"></button>`,
+      );
+  });
+  return `<section class="panel full"><h3>${titles().calendar}</h3><small>${t('Lebih pekat berarti lebih banyak gempa', 'Darker cells indicate more events')} · 0 – ${max}</small><div class="cal">${[...months].map(([m, cells]) => `<div><b>${m}</b>${cells.join('')}</div>`).join('')}</div></section>`;
 }

@@ -6,7 +6,9 @@
     "start": "node tools/serve.cjs",
     "test": "node --test tests/model.test.js",
     "test:ui": "node tests/browser.cjs",
-    "prepareAssets": "node tools/prepare.cjs"
+    "prepareAssets": "node tools/prepare.cjs && node tools/optimize.mjs",
+    "optimize": "node tools/optimize.mjs",
+    "profile": "node tests/performance.cjs"
   },
   "type": "module",
   "devDependencies": {

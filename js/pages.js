@@ -35,6 +35,7 @@ import {
   periodTitle,
   empty,
   insights,
+  animate,
   counter,
   table,
 } from './core.js';
@@ -47,7 +48,6 @@ import {
   select,
   unique,
   timing,
-  matches,
   ranked,
   describe,
   peak,
@@ -158,6 +158,27 @@ export function analytics() {
       )}${btn('help', t('Bantuan', 'Help'), 'CircleHelp', 'only')}</div>${s.rows.length ? `<div class="grid">${tab === 'stats' ? stats(s.rows) : categories[tab].map((k) => (k === 'calendar' ? calendarView() : widget(k))).join('')}<section class="panel full"><h3>${t('Temuan', 'Observations')}</h3>${insights(s.rows)}</section></div>` : empty()}`,
   );
 }
+// Only replace panels whose text or values depend on the current selection.
+export function updatePanels() {
+  const a = s.rows;
+  $('.page-head > div:last-child').innerHTML = filterBar();
+  $('.insights').outerHTML = insights(a);
+  if (s.route === 'overview') {
+    const previous = $$('.kpis [data-count]').map((node) => +node.dataset.count);
+    $('.kpis').outerHTML = kpis(a);
+    animate($('.kpis'), previous);
+    $('[data-widget=top] .events').outerHTML = listing(ranked(a).slice(0, 5));
+    $('[data-widget=latest] .events').outerHTML = listing(a.slice(-5).reverse());
+  } else if ($('.cal')) {
+    $('.cal').closest('.panel').outerHTML = calendarView();
+  } else if (s.params.tab === 'stats') {
+    const next = document.createElement('template');
+    next.innerHTML = stats(a);
+    for (const panel of $$('.analytics .grid .panel:not(.chart-panel):not(.full)')) {
+      panel.replaceWith(next.content.querySelector('.panel'));
+    }
+  }
+}
 function columns() {
   return {
     id: 'ID',
@@ -209,14 +230,40 @@ export function dataEvents() {
   const q = $('[name=queryTable]'),
     state = s.table,
     root = $('#records');
-  let timer;
+  // This index lives for one table view, so locale and time-zone changes invalidate it.
+  const fields = Object.keys(columns()),
+    index = new WeakMap();
+  function searchText(e) {
+    if (!index.has(e)) {
+      const dateTime = stamp(e);
+      const values = fields.map((k) =>
+        k === 'date' ? dateTime[0] : k === 'time' ? dateTime[1] : value(e, k),
+      );
+      index.set(e, values.map(String).join('\0').toLowerCase());
+    }
+    return index.get(e);
+  }
+  let timer, idle;
+  if (window.requestIdleCallback) {
+    let i = 0;
+    function prepare(deadline) {
+      const end = Math.min(i + 200, s.rows.length);
+      while (i < end && deadline.timeRemaining() > 2) searchText(s.rows[i++]);
+      if (i < s.rows.length) idle = requestIdleCallback(prepare);
+    }
+    idle = requestIdleCallback(prepare);
+  }
+  s.clean.push(() => {
+    clearTimeout(timer);
+    if (idle != null) cancelIdleCallback(idle);
+  });
   q.oninput = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       state.q = q.value;
       state.page = 0;
       render();
-    }, 130);
+    }, 40);
   };
   $('[name=limit]').onchange = (e) => {
     state.n = +e.target.value;
@@ -231,15 +278,9 @@ export function dataEvents() {
     };
   function render() {
     if (!root.isConnected) return;
-    const keys = Object.keys(columns()).filter((k) => !state.hidden.includes(k));
-    const a = s.rows.filter(
-      (e) =>
-        !state.q ||
-        matches(e, state.q) ||
-        Object.keys(columns()).some((k) =>
-          String(value(e, k)).toLowerCase().includes(state.q.toLowerCase()),
-        ),
-    );
+    const keys = fields.filter((k) => !state.hidden.includes(k));
+    const query = state.q.toLowerCase();
+    const a = query ? s.rows.filter((e) => searchText(e).includes(query)) : s.rows.slice();
     a.sort((a, b) => {
       for (let [k, dir] of state.sort) {
         const x =

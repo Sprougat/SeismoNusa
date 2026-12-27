@@ -50,14 +50,19 @@ export const s = {
   },
 };
 export const t = (id, en) => (pref.lang === 'en' ? en : id);
-export const lang = () => t('id-ID', 'en-US'),
-  num = (v, n = 0) =>
-    Number.isFinite(v)
-      ? v.toLocaleString(pref.number === 'auto' ? lang() : pref.number, {
-          maximumFractionDigits: n,
-          minimumFractionDigits: n,
-        })
-      : '—';
+export const lang = () => t('id-ID', 'en-US');
+const numbers = new Map();
+export function num(v, n = 0) {
+  if (!Number.isFinite(v)) return '—';
+  const locale = pref.number === 'auto' ? lang() : pref.number,
+    key = locale + ':' + n;
+  if (!numbers.has(key))
+    numbers.set(
+      key,
+      new Intl.NumberFormat(locale, { maximumFractionDigits: n, minimumFractionDigits: n }),
+    );
+  return numbers.get(key).format(v);
+}
 export const mag = (v) => num(v, 1),
   pad = (n) => String(n).padStart(2, '0');
 export const zonesTime = { UTC: 0, WIB: 7, WITA: 8, WIT: 9 };
@@ -79,8 +84,17 @@ export function stamp(e) {
     d.toISOString().slice(11, 19),
   ];
 }
-export const monthName = (m) =>
-  new Date(Date.UTC(2023, m - 1)).toLocaleString(lang(), { month: 'short', timeZone: 'UTC' });
+const monthLabels = new Map();
+export function monthName(m) {
+  if (!monthLabels.has(lang())) {
+    const formatter = new Intl.DateTimeFormat(lang(), { month: 'short', timeZone: 'UTC' });
+    monthLabels.set(
+      lang(),
+      Array.from({ length: 12 }, (_, i) => formatter.format(Date.UTC(2023, i))),
+    );
+  }
+  return monthLabels.get(lang())[m - 1];
+}
 export const regions = () => [
   'Sumatra',
   t('Jawa, Bali & Nusa Tenggara', 'Java, Bali & Nusa Tenggara'),
@@ -225,19 +239,30 @@ export function insights(a, f = s.filters) {
   ];
   return '<ol class="insights">' + lines.map((l) => '<li>' + l + '</li>').join('') + '</ol>';
 }
-export function animate(root = document) {
-  for (const node of $$('[data-count]', root)) {
-    const target = Number(node.dataset.count),
-      digits = +node.dataset.digits || 0,
-      start = performance.now();
-    function frame(t) {
-      if (!node.isConnected) return;
-      let k = reduced() ? 1 : Math.max(0, Math.min(1, (t - start) / 700));
-      node.textContent = num(target * (1 - (1 - k) ** 3), digits);
-      if (k < 1) requestAnimationFrame(frame);
+export function animate(root = document, previous = []) {
+  if (reduced()) return;
+  const start = performance.now(),
+    duration = previous.length ? 160 : 400;
+  const counters = $$('[data-count]', root)
+    .map((node, i) => ({
+      node,
+      target: +node.dataset.count,
+      digits: +node.dataset.digits || 0,
+      from: previous[i] ?? 0,
+    }))
+    .filter((c) => c.from !== c.target);
+  function frame(t) {
+    const k = Math.max(0, Math.min(1, (t - start) / duration));
+    let active = false;
+    for (const { node, target, digits, from } of counters) {
+      if (!node.isConnected) continue;
+      const text = num(target + (from - target) * (1 - k) ** 3, digits);
+      if (node.textContent !== text) node.textContent = text;
+      active = true;
     }
-    requestAnimationFrame(frame);
+    if (active && k < 1) requestAnimationFrame(frame);
   }
+  frame(start);
 }
 export const counter = (n, d = 0) =>
   Number.isFinite(n) ? `<span data-count="${n}" data-digits="${d}">${num(n, d)}</span>` : '—';

@@ -134,11 +134,12 @@ export async function scene(canvas, arr, cfg) {
     points.count = a.length;
     points.userData.visible = a;
     const vertices = [];
+    const exaggeration = flat ? Number($('[name=factor]').value) : 1;
     a.forEach((e, i) => {
       const p = flat
         ? new T.Vector3(
             (e.lon - 118) / 24,
-            (-e.depth * Number($('[name=factor]').value)) / (111.195 * 24),
+            (-e.depth * exaggeration) / (111.195 * 24),
             (-e.lat - 2) / 24,
           )
         : globe(e.xy, 1.002);
@@ -195,6 +196,7 @@ export async function scene(canvas, arr, cfg) {
       target,
       end: flat ? target.clone().add(new T.Vector3(0, 0.45, 0.6)) : globe([x, y], 1 + 1 / z),
     };
+    schedule();
   }
   const ray = new T.Raycaster(),
     tip = $('.tooltip', canvas.parentElement);
@@ -234,7 +236,10 @@ export async function scene(canvas, arr, cfg) {
       s.event(v.id);
     }
   };
-  $('[name=orbit]').onchange = (e) => (ctl.autoRotate = e.target.checked);
+  $('[name=orbit]').onchange = (e) => {
+    ctl.autoRotate = e.target.checked;
+    if (ctl.autoRotate) schedule();
+  };
   if (flat) {
     const slice = $('[name=section]');
     function section() {
@@ -260,7 +265,14 @@ export async function scene(canvas, arr, cfg) {
     };
     $('[name=factor]').onchange = () => set(active);
   }
-  ctl.addEventListener('change', draw);
+  // Let OrbitControls wake the camera only while it is moving.
+  function schedule() {
+    if (!dead && anim == null) anim = requestAnimationFrame(frame);
+  }
+  ctl.addEventListener('change', () => {
+    draw();
+    if (ctl.enableDamping) schedule();
+  });
   reset();
   if (cfg.viewpoint) {
     cam.position.fromArray(cfg.viewpoint);
@@ -271,8 +283,7 @@ export async function scene(canvas, arr, cfg) {
   set(arr);
   function frame(now) {
     if (dead) return;
-    anim = requestAnimationFrame(frame);
-    if (document.hidden) return;
+    anim = null;
     if (zoomAt) {
       const { time, pos, look, target, end } = zoomAt,
         p = reduced() ? 1 : Math.min(1, Math.max(0, (now - time) / 900)),
@@ -286,8 +297,8 @@ export async function scene(canvas, arr, cfg) {
       }
     }
     ctl.update();
+    if (zoomAt || ctl.autoRotate) schedule();
   }
-  frame(performance.now());
   return {
     records: () => points.userData.visible,
     set,

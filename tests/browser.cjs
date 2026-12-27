@@ -324,7 +324,8 @@ fs.mkdirSync(dir, { recursive: true });
     await touch.locator('.textlink').tap();
     await touch.locator('[data-act="mode:cluster"]').tap();
     await mobile.close();
-    const blocked = await browser.newPage();
+    // Intercept the actual data request, with no service worker or cached response.
+    const blocked = await browser.newPage({ serviceWorkers: 'block' });
     await blocked.route('**/earthquakes.geojson', (r) => r.fulfill({ status: 404, body: 'missing' }));
     await blocked.goto(base, { waitUntil: 'domcontentloaded' });
     await blocked.locator('[data-act=retry]').waitFor();

@@ -8,6 +8,7 @@ const sources = [
   '.vercelignore',
   'USGS_Indonesia_2023-2025_M4p5.json',
   'README.md',
+  'PERFORMANCE.md',
   'app.js',
   'sw.js',
   'index.html',
@@ -17,11 +18,12 @@ const sources = [
   'vercel.json',
   'data/earthquakes.geojson',
   'data/regions.geojson',
+  'data/region-index.json',
   'data/world.json',
 ];
 for (const dir of ['assets', 'assets/fonts', 'assets/images', 'js', 'tools', 'tests', 'vendor']) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isFile() && /\.(?:woff2|webp|svg|c?js|txt)$/.test(entry.name))
+    if (entry.isFile() && /\.(?:woff2|webp|svg|[cm]?js|txt)$/.test(entry.name))
       sources.push(dir + '/' + entry.name);
   }
 }

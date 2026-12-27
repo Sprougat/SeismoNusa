@@ -21,27 +21,26 @@ import {
   esc,
   lang,
 } from './core.js';
-import { years, counts, ranked, peak, describe, bounds } from './model.js';
+import { years, counts, ranked, peak, describe } from './model.js';
 import { anchors, colors, photos } from './config.js';
 import { mountChart } from './charts.js';
 export const project = ([x, y]) => [(x - 94) * 20, (8 - y) * 20];
 export function geography(geo) {
   return geo.features.map(({ geometry }) => {
-    const rings = geometry.coordinates.flat(),
-      box = bounds(rings.flat().map(project));
-    const d = rings
-      .map(
-        (r) =>
-          'M' +
-          r
-            .map((p) =>
-              project(p)
-                .map((v) => +v.toFixed(1))
-                .join(','),
-            )
-            .join(' ') +
-          'Z',
-      )
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    const d = geometry.coordinates
+      .flat()
+      .map((ring) => {
+        const points = ring.map((p) => {
+          const [x, y] = project(p);
+          box[0] = Math.min(box[0], x);
+          box[1] = Math.min(box[1], y);
+          box[2] = Math.max(box[2], x);
+          box[3] = Math.max(box[3], y);
+          return +x.toFixed(1) + ',' + +y.toFixed(1);
+        });
+        return 'M' + points.join(' ') + 'Z';
+      })
       .join('');
     return { d, box };
   });
@@ -54,10 +53,10 @@ function geographySVG() {
         `<path id="land${i}" d="${d}" fill-rule="evenodd"/><clipPath id="clip${i}"><use href="#land${i}"/></clipPath>`,
     )
     .join('');
-  return `<svg viewBox="0 0 960 400" aria-label="Indonesia · Natural Earth" class="islands"><defs>${paths}<clipPath id="arch">${anchors.map((_, i) => `<use href="#land${i}"/>`).join('')}</clipPath></defs>
+  return `<svg viewBox="0 0 960 400" aria-label="Indonesia · Natural Earth" class="islands"><defs>${paths}</defs>
 <image href="assets/bathymetry.webp" x="-80" y="-40" width="1125" height="500" class="bathy"/>
-<image href="assets/relief.webp" x="-80" y="-40" width="1125" height="500" clip-path="url(#arch)" class="terrain"/>
-${s.shapes.map(({ box: [a, b, c, d] }, i) => `<g class="isle" data-region="${i}"><use href="#land${i}" class="tint"/><image x="${a}" y="${b}" width="${c - a}" height="${d - b}" preserveAspectRatio="xMidYMid slice" href="assets/images/${i}.webp" clip-path="url(#clip${i})"/><use href="#land${i}" class="shore" style="--i:${i}"/></g>`).join('')}
+<image href="assets/land.webp" x="-80" y="-40" width="1125" height="500" class="terrain"/>
+${s.shapes.map(({ box: [a, b, c, d] }, i) => `<g class="isle" data-region="${i}"><use href="#land${i}" class="tint"/><image x="${a}" y="${b}" width="${c - a}" height="${d - b}" preserveAspectRatio="xMidYMid slice" ${i === (s.active ?? 2) ? `href="assets/images/${i}.webp"` : ''} clip-path="url(#clip${i})"/><use href="#land${i}" class="shore" style="--i:${i}"/></g>`).join('')}
 <g class="sea"><text x="173" y="319">${t('SAMUDRA HINDIA', 'INDIAN OCEAN')}</text><text x="340" y="272">${t('LAUT JAWA', 'JAVA SEA')}</text><text x="532" y="52">${t('LAUT SULAWESI', 'CELEBES SEA')}</text><text x="810" y="362">${t('LAUT ARAFURA', 'ARAFURA SEA')}</text></g></svg>`;
 }
 export function outline(i) {
@@ -167,7 +166,7 @@ ${btn('scroll', t('Gulir', 'Scroll'), 'ArrowDown', 'scroll-btn')}
   ]
     .map(
       ([title, body, k], i) =>
-        `<section class="essay"><div><small>0${i + 1} / 05 · SEISMONUSA</small><h2>${title}</h2><p>${body}</p>${i === 4 ? `<a class="primary" href="#/overview">${t('Jelajahi Dashboard', 'Explore Dashboard')} ${icon('ArrowRight')}</a>` : outline(i)}</div><div class="essay-art" style="background-image:url(assets/images/${i}.webp)">${k ? `<div class="mini"><canvas data-chart="${k}"></canvas></div>` : ''}</div></section>`,
+        `<section class="essay"><div><small>0${i + 1} / 05 · SEISMONUSA</small><h2>${title}</h2><p>${body}</p>${i === 4 ? `<a class="primary" href="#/overview">${t('Jelajahi Dashboard', 'Explore Dashboard')} ${icon('ArrowRight')}</a>` : outline(i)}</div><div class="essay-art" data-photo="${i}">${k ? `<div class="mini"><canvas data-chart="${k}"></canvas></div>` : ''}</div></section>`,
     )
     .join('')}</div>`;
 }
@@ -175,6 +174,8 @@ export function mountLanding() {
   const totals = counts(s.events, 'region', [0, 1, 2, 3, 4]);
   function activate(i) {
     s.active = i;
+    const image = $$('.isle image')[i];
+    if (!image.hasAttribute('href')) image.setAttribute('href', `assets/images/${i}.webp`);
     const index = $$('.ticks button')[i],
       ticks = $('.ticks');
     if (ticks.scrollWidth > ticks.clientWidth)
@@ -212,32 +213,50 @@ export function mountLanding() {
       }),
     { threshold: 0.12 },
   );
+  const photos = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        target.style.backgroundImage = `url(assets/images/${target.dataset.photo}.webp)`;
+        photos.unobserve(target);
+      }
+    },
+    { rootMargin: '280px' },
+  );
+  $$('.essay-art').forEach((el) => photos.observe(el));
+  s.clean.push(() => photos.disconnect());
   $$('.essay').forEach((el) => io.observe(el));
   s.clean.push(() => io.disconnect());
   $('.scroll-btn').onclick = () =>
     $('.essay').scrollIntoView({ behavior: reduced() ? 'instant' : 'smooth' });
   if (!read('intro', false) && !reduced()) intro();
 }
+let introTimer;
 export function intro() {
   save('intro', true);
   const hero = $('.hero');
   if (!hero) return;
+  clearTimeout(introTimer);
   $('.opening')?.remove();
-  hero.classList.remove('draw');
-  void hero.offsetWidth;
+  $('.skip-intro')?.remove();
+  if (hero.classList.contains('draw')) {
+    hero.classList.remove('draw');
+    void hero.offsetWidth;
+  }
   hero.classList.add('draw');
   hero.insertAdjacentHTML(
     'beforeend',
     `<div class="opening"><div>${signal()}<img src="assets/logo.svg" alt="">SeismoNusa</div></div><div class="skip-intro">${btn('skipIntro', t('Lewati intro', 'Skip intro'), 'SkipForward', 'soft')}</div>`,
   );
   const skip = () => {
+    clearTimeout(introTimer);
     hero.classList.remove('draw');
     $('.opening', hero)?.remove();
     $('.skip-intro', hero)?.remove();
   };
   $('.skip-intro button').onclick = skip;
-  const timer = setTimeout(skip, reduced() ? 0 : 3000);
-  s.clean.push(() => clearTimeout(timer));
+  introTimer = setTimeout(skip, reduced() ? 0 : 1500);
+  s.clean.push(() => clearTimeout(introTimer));
 }
 function story(initial) {
   const d = $('dialog');
@@ -249,7 +268,7 @@ function story(initial) {
       const a = s.events.filter((e) => e.region === i),
         top = ranked(a)[0],
         m = describe(a, 'mag');
-      return `<article style="--color:${colors[i]};color:${i === 3 ? '#201b13' : 'white'}"><div class="picture" style="background-image:url(assets/images/${i}.webp)"><span>${photos[i][0]} · ${photos[i][1]}</span><b>${icon('MoveHorizontal', 30)}</b></div>
+      return `<article style="--color:${colors[i]};color:${i === 3 ? '#201b13' : 'white'}"><div class="picture"><span>${photos[i][0]} · ${photos[i][1]}</span><b>${icon('MoveHorizontal', 30)}</b></div>
 <div class="storytext"><div class="row"><small>0${i + 1} / 05 · ${periodTitle()}</small>${outline(i)}</div><h2>${name}</h2>
 <div class="storydata">${[
         [counter(a.length), t('Kejadian', 'Events')],
@@ -284,6 +303,10 @@ function story(initial) {
     $('progress', d).value = index + 1;
     $('[data-act=prevStory]').disabled = !index;
     $('[data-act=nextStory]').disabled = index === 4;
+    for (let i = Math.max(0, index - 1); i <= Math.min(4, index + 1); i++) {
+      const pic = $('.picture', articles[i]);
+      if (!pic.style.backgroundImage) pic.style.backgroundImage = `url(assets/images/${i}.webp)`;
+    }
     const el = articles[index];
     el.scrollTop = 0;
     $('.storytext', el).scrollTop = 0;

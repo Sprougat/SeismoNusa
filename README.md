@@ -17,7 +17,7 @@ npm.cmd start
 
 Buka [atlas lokal](http://127.0.0.1:4173/#/). Pada macOS atau Linux gunakan `npm start`. Alternatifnya, jalankan `node tools/serve.cjs`. Server bawaan hanya mendengarkan di loopback. Hentikan dengan Ctrl+C. Port dapat diubah lewat variabel lingkungan `PORT`.
 
-Tidak ada proses kompilasi untuk menjalankan situs. Aset hasil olahan dan pustaka sudah disertakan. Gunakan server HTTP karena modul ES dan permintaan GeoJSON memerlukan origin web. Setelah kunjungan awal berhasil dan service worker aktif, aset inti tersedia dari cache pada localhost atau HTTPS. Jika Chart.js CDN tidak dapat dimuat, situs memakai berkas lokal identik.
+Tidak ada proses kompilasi untuk menjalankan situs. Aset hasil olahan dan pustaka sudah disertakan. Gunakan server HTTP karena modul ES dan permintaan GeoJSON memerlukan origin web. Pada localhost atau HTTPS, service worker mengisi cache luring di latar setelah tampilan awal muncul. Tunggu sampai pengisian selesai sebelum memutus jaringan. Jika Chart.js CDN tidak dapat dimuat, situs memakai berkas lokal identik.
 
 ## Menjelajahi arsip
 
@@ -92,8 +92,11 @@ Simpan grafik atau peta lokal sebagai PNG. Pratinjau laporan dapat memuat judul,
 
 ## Arsitektur dan pengujian
 
+Lihat [perbandingan performa](PERFORMANCE.md) untuk waktu muat, filter, pencarian, zoom, pemeriksaan tampilan dan cara mengulang pengukuran.
+
 - `index.html`, `style.css` dan `app.js` menyediakan antarmuka statis HTML5, CSS3, JavaScript ES modules, navigasi hash serta daur hidup tampilan.
 - `js/model.js` memvalidasi GeoJSON, mengelompokkan wilayah dan menghitung statistik. `js/core.js`, `js/config.js` dan `js/controls.js` memusatkan status, teks, preferensi dan kontrol.
+- `js/regions.js` memverifikasi `data/region-index.json`. Jika indeks tidak tersedia atau tidak sesuai, `js/region-worker.js` mengelompokkan ulang kejadian di latar. Cache statistik mengikuti hasil filter yang aktif.
 - `js/atlas.js`, `js/map.js` dan `js/scene.js` menangani SVG, Canvas 2D dan WebGL. Three.js dimuat ketika membuka 3D. Tanpa WebGL2, aplikasi kembali ke peta titik.
 - `js/charts.js` menggunakan [Chart.js 4.4.9 lewat CDN](https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js) dengan pemeriksaan integritas. `js/pages.js`, `js/compare.js` dan `js/exports.js` mengatur panel, komparasi dan ekspor. `sw.js` menyimpan aset statis lokal untuk akses luring.
 - `vendor/` menyertakan Chart.js, Three.js dan OrbitControls, fungsi Turf, ikon Lucide, fflate dan [lisensi pustaka](vendor/LICENSES.txt). Font lokal Source Sans 3 dan IBM Plex Mono memakai SIL Open Font License.
@@ -104,11 +107,13 @@ Untuk menjalankan tes, pasang dependensi pengembangan dengan `npm.cmd ci`, jalan
 npm.cmd test
 npm.cmd run test:ui
 node tests/flows.cjs
+node tests/updates.cjs
 node tests/offline.cjs
+npm.cmd run profile -- current
 node tests/snap.cjs atlas:1440:810 atlas:390:844
 ```
 
-Pengujian di Microsoft Edge dengan Playwright berhasil untuk sembilan ukuran layar, empat format data, peta 2D dan 3D, serta pemuatan ulang luring. Sembilan tes model lulus. Tes model memeriksa identitas sumber, statistik, partisi semua kejadian, filter, kalender, koordinat, geometri dan ekspor. Tes browser memeriksa navigasi, interaksi utama, tujuh mode peta, unduhan dan lebar halaman di sembilan ukuran. Hasil tangkapan layar berada di `tests/output/` dan tidak ikut publikasi. Pengujian dengan emulasi sentuh dan WebGL perangkat lunak tidak menggantikan pengujian perangkat fisik.
+Pengujian di Microsoft Edge dengan Playwright berhasil untuk sembilan ukuran layar, empat format data, peta 2D dan 3D, serta pemuatan ulang luring. Sepuluh tes model lulus. Tes model memeriksa identitas sumber, statistik, partisi semua kejadian, filter, kalender, koordinat, geometri dan ekspor. Tes browser memeriksa navigasi, interaksi utama, tujuh mode peta, unduhan dan lebar halaman di sembilan ukuran. Hasil tangkapan layar berada di `tests/output/` dan tidak ikut publikasi. Pengujian dengan emulasi sentuh dan WebGL perangkat lunak tidak menggantikan pengujian perangkat fisik.
 
 ### Aset dan kredit
 
@@ -126,6 +131,8 @@ Foto berikut diperkecil, dikonversi menjadi WebP dan ditampilkan dengan pemotong
 
 Arah visual mengacu pada [Carbonmap dari MotionSites](https://www.motionsites.ai/design/halden-stories). Kode, logo dan tata letak SeismoNusa dibuat untuk proyek ini. Foto diam digunakan tanpa simulasi gerak lanskap. Peta dasar lokal tersedia dalam gaya atlas, terang, gelap dan medan. Citra satelit dan video tidak disertakan.
 
+Jalankan `npm.cmd run optimize` bila katalog, bentuk daratan atau berkas `assets/relief.webp` berubah. Perintah lokal ini membuat ulang indeks wilayah dan `assets/land.webp` dari berkas proyek tanpa mengubah sumber USGS. Jika algoritme klasifikasi diubah, sesuaikan juga nilai `algorithm` di `js/regions.js`.
+
 Untuk mereproduksi aset, simpan sumber geometri Natural Earth Admin 1 di `tools/cache/admin.json` dan jalankan `npm.cmd run prepareAssets`. Skrip `tools/terrain.cjs` mengambil ubin elevasi untuk `tools/relief.cjs`. Skrip `tools/photos.cjs` menyiapkan foto yang belum ada. Skrip ini hanya perlu dijalankan untuk regenerasi aset visual. Skrip tidak mengunduh atau mengganti catatan gempa.
 
 ## GitHub dan Vercel
@@ -133,7 +140,7 @@ Untuk mereproduksi aset, simpan sumber geometri Natural Earth Admin 1 di `tools/
 1. Isi `project.team` dengan daftar nama dan NIM yang benar serta `project.repository` dengan URL repositori di [js/config.js](js/config.js). Nilai awal sengaja kosong.
 2. Gunakan direktori ini sebagai akar repositori tersendiri. Pastikan `git rev-parse --show-toplevel` menunjuk ke folder proyek sebelum menambahkan berkas. Sertakan kedua data gempa, semua aset hasil olahan, `vendor`, sumber, konfigurasi dan tes. Abaikan cache, hasil tes lokal, dan `node_modules`.
 3. Untuk GitHub Pages, pilih branch dan folder akar sebagai sumber. Referensi relatif dan rute hash mendukung subdirektori proyek.
-4. Untuk Vercel, impor repositori dan gunakan preset **Other**. Direktori keluaran adalah `.` dan tidak diperlukan build. Konfigurasi ada di [vercel.json](vercel.json). Periksa atlas, tautan langsung `#/map`, pengunduhan GeoJSON, dan akses luring setelah pemasangan service worker. Naikkan versi cache di `sw.js` saat mengganti daftar aset.
+4. Untuk Vercel, impor repositori dan gunakan preset **Other**. Direktori keluaran adalah `.` dan tidak diperlukan build. Konfigurasi ada di [vercel.json](vercel.json). Periksa atlas, tautan langsung `#/map`, pengunduhan GeoJSON, dan akses luring setelah pemasangan service worker. Naikkan versi cache di `sw.js` setiap merilis perubahan pada kode, data atau aset yang disimpan di cache. Service worker mengutamakan salinan lokal hingga versi berubah.
 
 Proyek ini tidak memiliki backend, basis data, token atau URL publik bawaan.
 

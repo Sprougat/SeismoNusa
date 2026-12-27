@@ -123,7 +123,7 @@ ${['area', 'hidden', 'ym', 'date']
   let timer;
   form.oninput = () => {
     clearTimeout(timer);
-    timer = setTimeout(update, 130);
+    timer = setTimeout(update, 65);
   };
   update();
   form.onsubmit = (e) => {

@@ -18,6 +18,7 @@ import {
   distance,
   ranked,
 } from '../js/model.js';
+import { verifiedCodes, regionCodes } from '../js/regions.js';
 import { spec } from '../js/charts.js';
 import { scope, serialize } from '../js/exports.js';
 import { s } from '../js/core.js';
@@ -29,6 +30,23 @@ const source = read('USGS_Indonesia_2023-2025_M4p5.json'),
   geo = JSON.parse(read('data/regions.geojson'));
 const { events: a, q } = normalize(raw, geo);
 s.events = a;
+test('Every indexed region matches classification, invalid or stale codes fall back', async () => {
+  const index = JSON.parse(read('data/region-index.json'));
+  const codes = await verifiedCodes(raw, geo, index);
+  assert.equal(codes.length, 2106);
+  assert.deepEqual(normalize(raw, geo, codes).events, a);
+  assert.equal(
+    await verifiedCodes({ ...raw, features: raw.features.slice().reverse() }, geo, index),
+    null,
+  );
+  assert.equal(
+    await verifiedCodes(raw, { ...geo, features: geo.features.slice().reverse() }, index),
+    null,
+  );
+  const broken = { ...index, codes: (index.codes[0] === '0' ? '1' : '0') + index.codes.slice(1) };
+  assert.equal(await verifiedCodes(raw, geo, broken), null);
+  assert.deepEqual(await regionCodes(raw, geo, broken), Array.from(codes));
+});
 test('Untouched source, IDs, metadata, annual counts', () => {
   assert.equal(source, read('data/earthquakes.geojson'));
   assert.deepEqual(

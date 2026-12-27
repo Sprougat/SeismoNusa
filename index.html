@@ -8,6 +8,19 @@
       name="description"
       content="Jelajahi katalog historis USGS Indonesia tahun 2023–2025 melalui peta, cerita wilayah, grafik dan tabel interaktif."
     />
+    <script>
+      // Start the cache early, without depending on service worker support.
+      const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+      const cacheReady = sw
+        ?.register('./sw.js')
+        .then((reg) => {
+          if (!reg || sw.controller) return;
+          return new Promise((resolve) =>
+            sw.addEventListener('controllerchange', resolve, { once: true }),
+          );
+        })
+        .catch(() => {});
+    </script>
     <link rel="icon" href="./assets/logo.svg" />
     <link rel="preload" href="./assets/fonts/source.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./style.css" />
@@ -15,10 +28,16 @@
       async
       src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js"
       id="chartcdn"
+      onerror="this.dataset.failed = 1"
       crossorigin="anonymous"
       integrity="sha384-4W8gMhOYqk0FPg9sAMkb3g/P2fXtzbUyDUUgMlA1EEig8z/U/13EYUjErc1H382b"
     ></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module">
+      // Let the new worker see the first data requests on a fresh install.
+      if (sw && !sw.controller)
+        await Promise.race([cacheReady, new Promise((resolve) => setTimeout(resolve, 180))]);
+      await import('./app.js');
+    </script>
   </head>
   <body>
     <a class="skip" href="#main">Ke konten</a>

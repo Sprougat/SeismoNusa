@@ -53,9 +53,10 @@ import { frame } from './pages.js';
 const mode = () => (Object.hasOwn(modes(), s.params.mode) ? s.params.mode : pref.map);
 const enc = () => (['year', 'mc', 'dc', 'zona'].includes(s.params.color) ? s.params.color : 'mc');
 const base = () => s.params.base || 'atlas';
-const bins = (k) => ({ year: years, mc: [0, 1, 2, 3, 4, 5], dc: [0, 1, 2], zona: zones })[k];
-export const color = (e, k = enc()) =>
-  (k === 'mc' ? palette : ['#127d72', '#bc582d', '#5655b2'])[bins(k).indexOf(e[k])];
+const groups = { year: years, mc: [0, 1, 2, 3, 4, 5], dc: [0, 1, 2], zona: zones };
+const bins = (k) => groups[k];
+const accents = ['#127d72', '#bc582d', '#5655b2'];
+export const color = (e, k = enc()) => (k === 'mc' ? palette : accents)[bins(k).indexOf(e[k])];
 function swatches(k) {
   return bins(k)
     .map(
@@ -105,6 +106,80 @@ ${m === 'time' || three ? timeline() : ''}</div>${!s.rows.length && m !== 'split
 <p class="hint">${m === 'split' ? t('Periode A dan B menggantikan filter waktu global.', 'A and B replace global time filters.') : m === 'depth' ? t('Hiposenter berada di bawah episentrum pada permukaan. Jarak vertikal dikalikan faktor skala yang ditampilkan.', 'Hypocenters lie below surface epicenters. Vertical distances use the displayed multiplier.') : t('Lingkaran lebih besar menunjukkan magnitudo lebih tinggi. Riak menandai pilihan, tanpa simulasi gelombang.', 'Larger circles indicate higher magnitudes. Ripples mark selection only.')}</p>`);
 }
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const sorted = new WeakMap();
+function byMagnitude(a) {
+  if (!sorted.has(a))
+    sorted.set(
+      a,
+      a.slice().sort((a, b) => a.mag - b.mag),
+    );
+  return sorted.get(a);
+}
+let terrain;
+function heatLayer(scale = 1) {
+  // Source-over opacity for the original 32 px radial falloff (#0004 to transparent).
+  // Precompute quarter-pixel offsets, avoiding a canvas draw per event and GPU readbacks.
+  const size = 64 * scale,
+    radius = size / 2,
+    phases = 4;
+  const stamps = Array.from({ length: phases * phases }, (_, i) => {
+    const dx = (i % phases) / phases,
+      dy = Math.floor(i / phases) / phases;
+    const weights = new Uint16Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const distance = Math.hypot(x + 0.5 - radius - dx, y + 0.5 - radius - dy);
+        weights[y * size + x] = Math.max(0, Math.round(68 * (1 - distance / radius))) << 8;
+      }
+    return weights;
+  });
+  const blend = new Uint8Array(69 * 256);
+  for (let a = 0; a <= 68; a++)
+    for (let b = 0; b < 256; b++) blend[(a << 8) + b] = Math.round(a + b * (1 - a / 255));
+  const rgba = new Uint8ClampedArray(256 * 4),
+    colors = new Uint32Array(rgba.buffer);
+  for (let a = 1; a < 256; a++) {
+    const v = a / 255;
+    rgba.set([a * 2, 210 * (1 - v) + 40, 160 * (1 - v), a * 0.9], a * 4);
+  }
+  const tmp = document.createElement('canvas'),
+    c = tmp.getContext('2d');
+  let field, image, pixels;
+  return (ctx, list, width, height) => {
+    if (!list.length) return;
+    const w = Math.ceil(width * scale),
+      h = Math.ceil(height * scale);
+    // Padding covers the kernel plus points visible up to 20 px outside the view.
+    const pad = radius + 20 * scale + 1,
+      stride = w + pad * 2;
+    if (!field || tmp.width !== w || tmp.height !== h) {
+      tmp.width = w;
+      tmp.height = h;
+      field = new Uint8Array(stride * (h + 2 * pad));
+      image = c.createImageData(w, h);
+      pixels = new Uint32Array(image.data.buffer);
+    } else field.fill(0);
+    for (const { p } of list) {
+      const x = Math.round(p[0] * scale * phases),
+        y = Math.round(p[1] * scale * phases);
+      const left = Math.floor(x / phases),
+        top = Math.floor(y / phases);
+      const stamp = stamps[(y - top * phases) * phases + x - left * phases];
+      let pos = (top + pad - radius) * stride + left + pad - radius,
+        src = 0;
+      for (let row = 0; row < size; row++, pos += stride) {
+        for (let i = pos; i < pos + size; i++) field[i] = blend[stamp[src++] + field[i]];
+      }
+    }
+    let out = 0;
+    for (let y = 0; y < h; y++) {
+      const start = (y + pad) * stride + pad;
+      for (let i = start; i < start + w; i++) pixels[out++] = colors[field[i]];
+    }
+    c.putImageData(image, 0, 0);
+    ctx.drawImage(tmp, 0, 0, w / scale, h / scale);
+  };
+}
 export function map2d(canvas, arr, config = {}) {
   const ctx = canvas.getContext('2d'),
     field = canvas.parentElement;
@@ -114,10 +189,8 @@ export function map2d(canvas, arr, config = {}) {
     k,
     current = arr,
     points = [],
-    hover,
     selected = config.selected,
     ratio,
-    trans,
     drawId,
     animation,
     dead = false,
@@ -126,14 +199,19 @@ export function map2d(canvas, arr, config = {}) {
   const tip = $('.tooltip', field);
   const to = ([x, y]) => [w / 2 + (x - camera[0]) * k, h / 2 - (y - camera[1]) * k],
     from = ([x, y]) => [camera[0] + (x - w / 2) / k, camera[1] - (y - h / 2) / k];
-  const coord = (e) => [
-    e.clientX - canvas.getBoundingClientRect().left,
-    e.clientY - canvas.getBoundingClientRect().top,
-  ];
-  const paths = s.shapes.map(({ d }) => new Path2D(d));
-  const terrain = new Image();
-  terrain.onload = schedule;
-  terrain.src = 'assets/relief.webp';
+  const coord = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    return [e.clientX - rect.left, e.clientY - rect.top];
+  };
+  const paths = (s.landPaths ??= s.shapes.map(({ d }) => new Path2D(d)));
+  const paintHeat = config.mode === 'heat' ? heatLayer() : null;
+  const movingHeat = paintHeat && heatLayer(0.5);
+  let settleHeat;
+  if (!terrain) {
+    terrain = new Image();
+    terrain.src = 'assets/land.webp';
+  }
+  if (!terrain.complete) terrain.addEventListener('load', schedule, { once: true });
   const theme = config.base || 'atlas',
     dark = theme === 'dark' || (theme === 'atlas' && document.documentElement.dataset.theme === 'dark');
   const ink = dark ? '#ded9c9' : '#423d35',
@@ -142,7 +220,7 @@ export function map2d(canvas, arr, config = {}) {
     if (!dead && !drawId)
       drawId = requestAnimationFrame(() => {
         drawId = null;
-        draw();
+        draw(settleHeat != null);
       });
   }
   function projectPath(list) {
@@ -182,17 +260,13 @@ export function map2d(canvas, arr, config = {}) {
     ctx.lineJoin = 'round';
     ctx.strokeStyle = dark ? '#b6c9ac' : '#796f5c';
     ctx.fillStyle = dark ? '#3d5142' : theme === 'light' ? '#d3e1db' : '#d9d6bc';
-    for (const p of paths) {
-      ctx.fill(p, 'evenodd');
-      if (terrain.naturalWidth && ['atlas', 'terrain'].includes(theme)) {
-        ctx.save();
-        ctx.clip(p, 'evenodd');
-        ctx.globalAlpha = theme === 'terrain' ? 1 : 0.5;
-        ctx.drawImage(terrain, -80, -40, 1125, 500);
-        ctx.restore();
-      }
-      ctx.stroke(p);
+    for (const p of paths) ctx.fill(p, 'evenodd');
+    if (terrain.naturalWidth && (theme === 'atlas' || theme === 'terrain')) {
+      ctx.globalAlpha = theme === 'terrain' ? 1 : 0.5;
+      ctx.drawImage(terrain, -80, -40, 1125, 500);
+      ctx.globalAlpha = 1;
     }
+    for (const p of paths) ctx.stroke(p);
     ctx.restore();
     if (config.labels !== false && k >= 13) {
       ctx.fillStyle = ink;
@@ -211,12 +285,14 @@ export function map2d(canvas, arr, config = {}) {
     ctx.fillText(length + ' km', 14, h - 23);
     ctx.fillRect(14, h - 19, length / kmPerPixel, 2);
   }
-  function marks(a) {
-    const list = a
-      .map((e) => ({ e, p: to(e.xy) }))
-      .filter(({ p: [x, y] }) => x > -20 && y > -20 && x < w + 20 && y < h + 20);
+  function marks(a, moving) {
     const cluster = config.mode === 'cluster',
-      heat = config.mode === 'heat';
+      list = [];
+    for (const e of cluster ? a : byMagnitude(a)) {
+      const x = w / 2 + (e.lon - camera[0]) * k,
+        y = h / 2 - (e.lat - camera[1]) * k;
+      if (x > -20 && y > -20 && x < w + 20 && y < h + 20) list.push({ e, p: [x, y] });
+    }
     let data = list;
     if (cluster) {
       const bins = new Map();
@@ -234,32 +310,8 @@ export function map2d(canvas, arr, config = {}) {
         p: to(a.reduce((p, e) => [p[0] + e.lon / a.length, p[1] + e.lat / a.length], [0, 0])),
       }));
     }
-    if (heat) {
-      const tmp = document.createElement('canvas');
-      tmp.width = Math.round(w);
-      tmp.height = Math.round(h);
-      const c = tmp.getContext('2d');
-      for (const {
-        p: [x, y],
-      } of list) {
-        const g = c.createRadialGradient(x, y, 0, x, y, 32);
-        g.addColorStop(0, '#0004');
-        g.addColorStop(1, '#0000');
-        c.fillStyle = g;
-        c.fillRect(x - 32, y - 32, 64, 64);
-      }
-      const img = c.getImageData(0, 0, tmp.width, tmp.height);
-      for (let i = 0; i < img.data.length; i += 4) {
-        const v = img.data[i + 3] / 255;
-        img.data[i] = 255 * v * 2;
-        img.data[i + 1] = 210 * (1 - v) + 40;
-        img.data[i + 2] = 160 * (1 - v);
-        img.data[i + 3] *= 0.9;
-      }
-      c.putImageData(img, 0, 0);
-      ctx.drawImage(tmp, 0, 0);
-    }
-    data.sort((a, b) => a.e.mag - b.e.mag);
+    if (paintHeat) (moving ? movingHeat : paintHeat)(ctx, list, w, h);
+    if (cluster) data.sort((a, b) => a.e.mag - b.e.mag);
     for (const pt of data) {
       const {
           e,
@@ -273,7 +325,7 @@ export function map2d(canvas, arr, config = {}) {
               (config.preview ? 0.8 : 1) *
               Math.min(1, Math.max(0.48, k / 18)));
       points.push(pt);
-      if (heat) continue;
+      if (paintHeat) continue;
       ctx.globalAlpha = selected && selected !== e.id ? 0.32 : 0.85;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -330,7 +382,7 @@ export function map2d(canvas, arr, config = {}) {
     ctx.fill();
     ctx.stroke();
   }
-  function draw() {
+  function draw(moving = false) {
     if (dead || !w || !h) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     k = Math.min(w / 51, h / 21) * camera[2];
@@ -349,7 +401,7 @@ export function map2d(canvas, arr, config = {}) {
       }
       ctx.fillStyle = ink;
       ctx.fillRect(frac * w, 0, 1.6, h);
-    } else marks(current);
+    } else marks(current, moving);
     const target = points.find((p) => p.e.id === selected);
     if (target) {
       const [x, y] = target.p;
@@ -374,9 +426,13 @@ export function map2d(canvas, arr, config = {}) {
   }
   const ro = new ResizeObserver(resize);
   function resize() {
-    w = canvas.clientWidth;
-    h = canvas.clientHeight;
-    ratio = Math.min(devicePixelRatio || 1, 2);
+    const width = canvas.clientWidth,
+      height = canvas.clientHeight,
+      dpr = Math.min(devicePixelRatio || 1, 2);
+    if (w === width && h === height && ratio === dpr) return;
+    w = width;
+    h = height;
+    ratio = dpr;
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
     draw();
@@ -384,6 +440,15 @@ export function map2d(canvas, arr, config = {}) {
   ro.observe(canvas);
   resize();
   function change(cam, done = true) {
+    // Scale only the soft density layer during a gesture. Labels, shapes, hit
+    // tests, settled frames and PNG capture always use the original dimensions.
+    if (paintHeat) {
+      clearTimeout(settleHeat);
+      settleHeat = setTimeout(() => {
+        settleHeat = null;
+        schedule();
+      }, 90);
+    }
     camera = [clamp(cam[0], 90, 146), clamp(cam[1], -16, 12), clamp(cam[2], 0.75, 120)];
     schedule();
     if (done) config.change?.(camera.map((v) => +v.toFixed(5)));
@@ -412,10 +477,18 @@ export function map2d(canvas, arr, config = {}) {
     ]);
   }
   function hit(p) {
-    return points.reduce((best, v) => {
-      const d = Math.hypot(p[0] - v.p[0], p[1] - v.p[1]);
-      return d <= Math.max(7, v.r) && (!best || d < best.d) ? { ...v, d } : best;
-    }, null);
+    let closest,
+      dist = Infinity;
+    for (const v of points) {
+      const dx = p[0] - v.p[0],
+        dy = p[1] - v.p[1],
+        d = dx * dx + dy * dy;
+      if (d < dist && d <= Math.max(49, v.r * v.r)) {
+        dist = d;
+        closest = v;
+      }
+    }
+    return closest;
   }
   function status(html) {
     const el = $('.map-status', field);
@@ -612,8 +685,12 @@ export function map2d(canvas, arr, config = {}) {
     fly,
     toolset,
     reset: () => fly(118, -2, 1),
-    set: (a) => {
+    set: (a, area) => {
       current = a;
+      if (config.preview) {
+        config.area = area;
+        selected = undefined;
+      }
       schedule();
     },
     divide: (v) => {
@@ -626,6 +703,8 @@ export function map2d(canvas, arr, config = {}) {
     },
     destroy() {
       dead = true;
+      clearTimeout(settleHeat);
+      terrain.removeEventListener('load', schedule);
       cancelAnimationFrame(animation);
       cancelAnimationFrame(drawId);
       ro.disconnect();
@@ -647,20 +726,31 @@ function play(api) {
     if (!spans.length) return;
     index = clamp(i, 0, spans.length - 1);
     range.value = index;
-    const { start, end } = spans[index],
-      a = s.rows.filter((e) => e.date <= end && (get('cum').checked || e.date >= start)),
+    const { start, end, lo, hi, top } = spans[index],
+      cumulative = get('cum').checked,
+      a = s.rows.slice(cumulative ? 0 : lo, hi),
       last = a.at(-1);
     api.set(a);
-    const top = ranked(a.filter((e) => e.date >= start && e.mag >= 6))[0];
-    if (top && get('major').checked) api.fly(top.lon, top.lat, 5);
+    if (top?.mag >= 6 && get('major').checked) api.fly(top.lon, top.lat, 5);
     $('output', box).textContent =
-      `${get('cum').checked ? spans[0].start : start} → ${end} UTC · ${num(a.length)} ${t('kejadian', 'events')} · Max M ${mag(describe(a, 'mag').max)} ${last ? ' · ' + new Date(last.time).toISOString() + ' · ' + last.place : ''}`;
+      `${get('cum').checked ? spans[0].start : start} → ${end} UTC · ${num(a.length)} ${t('kejadian', 'events')} · Max M ${mag(cumulative ? spans[index].peak : top?.mag)} ${last ? ' · ' + new Date(last.time).toISOString() + ' · ' + last.place : ''}`;
     $('.hist', box).style.setProperty('--filled', ((index + 1) / spans.length) * 100 + '%');
   }
   function setup() {
     spans = intervals(s.filters, get('interval').value);
     range.max = Math.max(0, spans.length - 1);
-    const n = spans.map((d) => s.rows.filter((e) => e.date >= d.start && e.date <= d.end).length),
+    // UTC rows and intervals are both chronological. Walk them once, even for daily playback.
+    let cursor = 0,
+      peak;
+    const n = spans.map((span) => {
+        span.lo = cursor;
+        while (cursor < s.rows.length && s.rows[cursor].date <= span.end) cursor++;
+        span.hi = cursor;
+        span.top = ranked(s.rows.slice(span.lo, span.hi))[0];
+        if (span.top && (peak == null || span.top.mag > peak)) peak = span.top.mag;
+        span.peak = peak;
+        return span.hi - span.lo;
+      }),
       max = Math.max(...n, 1);
     $('.hist', box).innerHTML = n.map((v) => `<i style="height:${(v / max) * 100}%"></i>`).join('');
     tick(mode() === 'time' ? 0 : spans.length - 1);

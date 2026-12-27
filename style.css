@@ -992,7 +992,7 @@ dialog.story {
   background: var(--paper);
 }
 .opening {
-  animation: disappear 0.55s 0.9s forwards;
+  animation: disappear 0.32s 0.32s forwards;
   pointer-events: none;
 }
 .opening > div {
@@ -1010,7 +1010,7 @@ dialog.story {
   width: 240px;
 }
 .opening path {
-  animation: trace 1.15s both;
+  animation: trace 0.64s both;
 }
 .skip-intro {
   position: fixed;
@@ -1019,14 +1019,14 @@ dialog.story {
   z-index: 21;
 }
 .draw .shore {
-  animation: trace 1.7s calc(0.65s + var(--i) * 0.07s) both;
+  animation: trace 0.96s calc(0.28s + var(--i) * 0.04s) both;
 }
 .draw .pin {
-  animation: fade 0.5s calc(1.5s + var(--i) * 0.12s) both;
+  animation: fade 0.34s calc(0.62s + var(--i) * 0.07s) both;
 }
 .draw .intro-copy,
 .draw .ruler {
-  animation: fade 0.7s 1.3s both;
+  animation: fade 0.42s 0.45s both;
 }
 .loading img {
   animation: pulse 1.5s infinite;
@@ -1113,7 +1113,7 @@ dialog.story {
   margin: auto;
   max-width: 1880px;
   min-height: calc(100svh - 164px);
-  animation: rise 0.4s both;
+  animation: rise 0.26s both;
 }
 .page-head,
 .section-head,
