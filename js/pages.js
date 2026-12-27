@@ -406,7 +406,18 @@ export function dataEvents() {
 export function about() {
   const { q, meta, events } = s;
   const text = (title, body) => `<section><h2>${title}</h2>${body}</section>`;
-  return frame(`<div class="about-grid"><aside><div class="photo"></div><small>${photos[1][0]} · ${photos[1][1]}</small><h2>SeismoNusa</h2><p>${t('Dashboard Visualisasi Interaktif Persebaran dan Karakteristik Gempa Bumi di Indonesia Tahun', 'Interactive Geospatial Analytics of Earthquakes in Indonesia')} ${periodTitle()}</p><small>${project.course}<br>${project.faculty}</small><p>${project.team.map(esc).join(' · ') || t('Tim belum dicantumkan', 'Team not listed')} ${project.repository ? ext(project.repository, 'GitHub') : ''}</p></aside>
+  const members = project.team.map((member) => {
+    const nim = member.match(/\s*\((\d+)\)\s*$/);
+    return nim ? [esc(member.slice(0, nim.index)), nim[1]] : [esc(member), ''];
+  });
+  return frame(`<div class="about-grid"><aside>
+<div class="photo"></div><small>${photos[1][0]} · ${photos[1][1]}</small>
+<h2>SeismoNusa</h2>
+<p>${t('Dashboard Visualisasi Interaktif Persebaran dan Karakteristik Gempa Bumi di Indonesia Tahun', 'Interactive Geospatial Analytics of Earthquakes in Indonesia')} ${periodTitle()}</p>
+<small>${esc(project.course)}<br>${esc(project.faculty)}</small>
+${members.length ? table([t('Anggota kelompok', 'Team members'), t('NIM', 'Student ID')], members) : `<p>${t('Tim belum dicantumkan', 'Team not listed')}</p>`}
+${project.repository ? ext(project.repository, 'GitHub') : ''}
+</aside>
 <div class="prose">
 ${text(t('Sumber dan cakupan', 'Sources and coverage'), `<p>${t('Atlas ini memudahkan penelusuran catatan historis', 'Explore the historical catalog of the')} ${ext('https://earthquake.usgs.gov/earthquakes/search/', 'United States Geological Survey')} · M ≥ ${mag(describe(events, 'mag').min)} · 01 Jan ${years[0]} – 31 Dec ${years.at(-1)} UTC.</p><p>${num(meta.source_count)} ${t('hasil awal', 'initial records')} − ${num(meta.source_count - q.total)} ${t('di luar cakupan', 'outside scope')} = ${num(q.total)} ${t('kejadian', 'events')}.</p>${ext(meta.url, 'USGS API · GeoJSON')}<p>${t('Uji titik dalam poligon pada episentrum WGS84 memeriksa daratan, lalu laut teritorial 12 mil laut, kemudian perairan kepulauan. ZEE di luarnya dikecualikan. Nama tempat USGS dapat merujuk kota terdekat di negara lain. Seleksi ini dipertahankan dari berkas asli.', 'The supplied point-in-polygon test checks WGS84 epicenters against land, then the 12 nautical mile territorial sea and archipelagic waters. The outer EEZ is excluded. USGS may name a nearby town abroad. The original selection is preserved.')}</p>`)}
 ${text(

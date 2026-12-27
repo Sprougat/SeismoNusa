@@ -4,7 +4,7 @@ export const project = {
   course: 'CAK4XBB3 · Data Visualization',
   faculty: 'Faculty of Informatics · Telkom University',
   team: [
-    "Ja'far Suryadi    (2311102101)",
+    'Jafar Suryadi     (2311102101)',
     'Rafaldo Al Maqdis (2311102099)',
     'Naufal Zaki       (2311102120)',
     'Amelia Azmi       (2311102135)',
