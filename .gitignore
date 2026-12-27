@@ -1,0 +1,7 @@
+node_modules/
+tools/cache/
+SeismoNusa-source.zip
+tests/output/
+.vercel/
+*.log
+.env*

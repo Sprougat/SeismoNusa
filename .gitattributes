@@ -1,0 +1,6 @@
+* text=auto
+USGS_Indonesia_2023-2025_M4p5.json -text
+data/*.geojson -text
+vendor/chart.js -text
+*.woff2 binary
+*.webp binary

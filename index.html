@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SeismoNusa · Atlas Gempa Indonesia</title>
+    <meta
+      name="description"
+      content="Jelajahi katalog historis USGS Indonesia tahun 2023–2025 melalui peta, cerita wilayah, grafik dan tabel interaktif."
+    />
+    <link rel="icon" href="./assets/logo.svg" />
+    <link rel="preload" href="./assets/fonts/source.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./style.css" />
+    <script
+      async
+      src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js"
+      id="chartcdn"
+      crossorigin="anonymous"
+      integrity="sha384-4W8gMhOYqk0FPg9sAMkb3g/P2fXtzbUyDUUgMlA1EEig8z/U/13EYUjErc1H382b"
+    ></script>
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Ke konten</a>
+    <header></header>
+    <main id="main" tabindex="-1">
+      <div class="loading">
+        <img width="60" src="./assets/logo.svg" alt="SeismoNusa" />
+        <p>Menyiapkan atlas · Preparing atlas</p>
+      </div>
+    </main>
+    <footer></footer>
+    <dialog aria-labelledby="dialogTitle"></dialog>
+    <div id="toast" role="status"></div>
+    <noscript>Aktifkan JavaScript untuk membuka SeismoNusa.</noscript>
+  </body>
+</html>

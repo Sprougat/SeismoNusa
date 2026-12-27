@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "buildCommand": null,
+  "installCommand": null,
+  "outputDirectory": ".",
+  "headers": [
+    {
+      "source": "/data/(.*).geojson",
+      "headers": [{ "key": "Content-Type", "value": "application/geo+json; charset=utf-8" }]
+    }
+  ]
+}

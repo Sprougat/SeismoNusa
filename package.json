@@ -1,0 +1,30 @@
+{
+  "name": "seismonusa",
+  "version": "1.0.0",
+  "description": "Atlas gempa Indonesia 2023–2025",
+  "scripts": {
+    "start": "node tools/serve.cjs",
+    "test": "node --test tests/model.test.js",
+    "test:ui": "node tests/browser.cjs",
+    "prepareAssets": "node tools/prepare.cjs"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@fontsource-variable/source-sans-3": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@turf/boolean-point-in-polygon": "^7.5.1",
+    "@turf/distance": "^7.5.1",
+    "chart.js": "^4.4.9",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "lucide": "^0.468.0",
+    "playwright": "^1.66.1",
+    "polygon-clipping": "^0.15.7",
+    "prettier": "^3.10.3",
+    "sharp": "^0.35.6",
+    "three": "^0.180.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  },
+  "private": true
+}
