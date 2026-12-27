@@ -97,7 +97,7 @@ Lihat [perbandingan performa](PERFORMANCE.md) untuk waktu muat, filter, pencaria
 - `index.html`, `style.css` dan `app.js` menyediakan antarmuka statis HTML5, CSS3, JavaScript ES modules, navigasi hash serta daur hidup tampilan.
 - `js/model.js` memvalidasi GeoJSON, mengelompokkan wilayah dan menghitung statistik. `js/core.js`, `js/config.js` dan `js/controls.js` memusatkan status, teks, preferensi dan kontrol.
 - `js/regions.js` memverifikasi `data/region-index.json`. Jika indeks tidak tersedia atau tidak sesuai, `js/region-worker.js` mengelompokkan ulang kejadian di latar. Cache statistik mengikuti hasil filter yang aktif.
-- `js/atlas.js`, `js/map.js` dan `js/scene.js` menangani SVG, Canvas 2D dan WebGL. Three.js dimuat ketika membuka 3D. Tanpa WebGL2, aplikasi kembali ke peta titik.
+- `js/atlas.js`, `js/map.js` dan `js/scene.js` menangani SVG, Canvas 2D dan WebGL. `js/heat.js` menghitung intensitas heatmap dan menyimpan lapisan untuk pergeseran saat seluruh kejadian tetap terlihat. Three.js dimuat ketika membuka 3D. Tanpa WebGL2, aplikasi kembali ke peta titik.
 - `js/charts.js` menggunakan [Chart.js 4.4.9 lewat CDN](https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js) dengan pemeriksaan integritas. `js/pages.js`, `js/compare.js` dan `js/exports.js` mengatur panel, komparasi dan ekspor. `sw.js` menyimpan aset statis lokal untuk akses luring.
 - `vendor/` menyertakan Chart.js, Three.js dan OrbitControls, fungsi Turf, ikon Lucide, fflate dan [lisensi pustaka](vendor/LICENSES.txt). Font lokal Source Sans 3 dan IBM Plex Mono memakai SIL Open Font License.
 
@@ -110,6 +110,7 @@ node tests/flows.cjs
 node tests/updates.cjs
 node tests/offline.cjs
 npm.cmd run profile -- current
+node tests/map-performance.cjs map-current --paced
 node tests/snap.cjs atlas:1440:810 atlas:390:844
 ```
 

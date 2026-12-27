@@ -1298,12 +1298,19 @@ dialog.story {
   min-width: 0;
 }
 .map-preview {
-  view-transition-name: map;
   overflow: hidden;
   border-radius: 4px;
 }
-.map-field {
-  view-transition-name: map;
+/* Only the map itself moves from its preview. The controls can be used immediately. */
+.map.from-overview {
+  animation: none;
+}
+.map.from-overview :is(.page-head, .map-tabs, .map-bottom, .hint) {
+  animation: rise 0.15s both;
+}
+.map.from-overview :is(.seg, .map-tabs) button.active {
+  /* The selected buttons already move and fade with their parent. */
+  animation: none;
 }
 canvas {
   display: block;

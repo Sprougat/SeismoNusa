@@ -1,6 +1,6 @@
 // A single versioned cache per scope. Only cache the application's public, local files.
 const prefix = 'seismonusa-' + self.registration.scope + '-';
-const version = prefix + 'v2';
+const version = prefix + 'v4';
 const files = [
   'index.html',
   'app.js',
@@ -24,6 +24,7 @@ const files = [
     'controls',
     'core',
     'exports',
+    'heat',
     'map',
     'model',
     'pages',

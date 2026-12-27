@@ -49,6 +49,7 @@ import {
 } from './model.js';
 import { palette, anchors } from './config.js';
 import { mountChart } from './charts.js';
+import { heatLayer } from './heat.js';
 import { frame } from './pages.js';
 const mode = () => (Object.hasOwn(modes(), s.params.mode) ? s.params.mode : pref.map);
 const enc = () => (['year', 'mc', 'dc', 'zona'].includes(s.params.color) ? s.params.color : 'mc');
@@ -116,70 +117,6 @@ function byMagnitude(a) {
   return sorted.get(a);
 }
 let terrain;
-function heatLayer(scale = 1) {
-  // Source-over opacity for the original 32 px radial falloff (#0004 to transparent).
-  // Precompute quarter-pixel offsets, avoiding a canvas draw per event and GPU readbacks.
-  const size = 64 * scale,
-    radius = size / 2,
-    phases = 4;
-  const stamps = Array.from({ length: phases * phases }, (_, i) => {
-    const dx = (i % phases) / phases,
-      dy = Math.floor(i / phases) / phases;
-    const weights = new Uint16Array(size * size);
-    for (let y = 0; y < size; y++)
-      for (let x = 0; x < size; x++) {
-        const distance = Math.hypot(x + 0.5 - radius - dx, y + 0.5 - radius - dy);
-        weights[y * size + x] = Math.max(0, Math.round(68 * (1 - distance / radius))) << 8;
-      }
-    return weights;
-  });
-  const blend = new Uint8Array(69 * 256);
-  for (let a = 0; a <= 68; a++)
-    for (let b = 0; b < 256; b++) blend[(a << 8) + b] = Math.round(a + b * (1 - a / 255));
-  const rgba = new Uint8ClampedArray(256 * 4),
-    colors = new Uint32Array(rgba.buffer);
-  for (let a = 1; a < 256; a++) {
-    const v = a / 255;
-    rgba.set([a * 2, 210 * (1 - v) + 40, 160 * (1 - v), a * 0.9], a * 4);
-  }
-  const tmp = document.createElement('canvas'),
-    c = tmp.getContext('2d');
-  let field, image, pixels;
-  return (ctx, list, width, height) => {
-    if (!list.length) return;
-    const w = Math.ceil(width * scale),
-      h = Math.ceil(height * scale);
-    // Padding covers the kernel plus points visible up to 20 px outside the view.
-    const pad = radius + 20 * scale + 1,
-      stride = w + pad * 2;
-    if (!field || tmp.width !== w || tmp.height !== h) {
-      tmp.width = w;
-      tmp.height = h;
-      field = new Uint8Array(stride * (h + 2 * pad));
-      image = c.createImageData(w, h);
-      pixels = new Uint32Array(image.data.buffer);
-    } else field.fill(0);
-    for (const { p } of list) {
-      const x = Math.round(p[0] * scale * phases),
-        y = Math.round(p[1] * scale * phases);
-      const left = Math.floor(x / phases),
-        top = Math.floor(y / phases);
-      const stamp = stamps[(y - top * phases) * phases + x - left * phases];
-      let pos = (top + pad - radius) * stride + left + pad - radius,
-        src = 0;
-      for (let row = 0; row < size; row++, pos += stride) {
-        for (let i = pos; i < pos + size; i++) field[i] = blend[stamp[src++] + field[i]];
-      }
-    }
-    let out = 0;
-    for (let y = 0; y < h; y++) {
-      const start = (y + pad) * stride + pad;
-      for (let i = start; i < start + w; i++) pixels[out++] = colors[field[i]];
-    }
-    c.putImageData(image, 0, 0);
-    ctx.drawImage(tmp, 0, 0, w / scale, h / scale);
-  };
-}
 export function map2d(canvas, arr, config = {}) {
   const ctx = canvas.getContext('2d'),
     field = canvas.parentElement;
@@ -205,8 +142,13 @@ export function map2d(canvas, arr, config = {}) {
   };
   const paths = (s.landPaths ??= s.shapes.map(({ d }) => new Path2D(d)));
   const paintHeat = config.mode === 'heat' ? heatLayer() : null;
-  const movingHeat = paintHeat && heatLayer(0.5);
-  let settleHeat;
+  const fills = paintHeat
+    ? (s.heatFills ??= s.shapes.flatMap(({ d, batches = [d] }) =>
+        batches.map((path) => new Path2D(path)),
+      ))
+    : paths;
+  let heatRows, heatPoints, settleHeat;
+  let heatMoving = false;
   if (!terrain) {
     terrain = new Image();
     terrain.src = 'assets/land.webp';
@@ -217,10 +159,10 @@ export function map2d(canvas, arr, config = {}) {
   const ink = dark ? '#ded9c9' : '#423d35',
     water = dark ? '#1c2828' : theme === 'light' ? '#f5f9fa' : '#f3efe4';
   function schedule() {
-    if (!dead && !drawId)
+    if (!dead && drawId == null)
       drawId = requestAnimationFrame(() => {
         drawId = null;
-        draw(settleHeat != null);
+        draw(heatMoving);
       });
   }
   function projectPath(list) {
@@ -260,7 +202,7 @@ export function map2d(canvas, arr, config = {}) {
     ctx.lineJoin = 'round';
     ctx.strokeStyle = dark ? '#b6c9ac' : '#796f5c';
     ctx.fillStyle = dark ? '#3d5142' : theme === 'light' ? '#d3e1db' : '#d9d6bc';
-    for (const p of paths) ctx.fill(p, 'evenodd');
+    for (const p of fills) ctx.fill(p, 'evenodd');
     if (terrain.naturalWidth && (theme === 'atlas' || theme === 'terrain')) {
       ctx.globalAlpha = theme === 'terrain' ? 1 : 0.5;
       ctx.drawImage(terrain, -80, -40, 1125, 500);
@@ -285,7 +227,29 @@ export function map2d(canvas, arr, config = {}) {
     ctx.fillText(length + ' km', 14, h - 23);
     ctx.fillRect(14, h - 19, length / kmPerPixel, 2);
   }
-  function marks(a, moving) {
+  function density(a, moving) {
+    if (heatRows !== a) {
+      heatRows = a;
+      heatPoints = byMagnitude(a).map((e) => ({
+        e,
+        p: [0, 0],
+        r: 0,
+        size: Math.sqrt(8 + (e.mag - 4.5) ** 2 * 14),
+      }));
+    }
+    const scale = clamp(k / 18, 0.48, 1);
+    for (const pt of heatPoints) {
+      const x = w / 2 + (pt.e.lon - camera[0]) * k,
+        y = h / 2 - (pt.e.lat - camera[1]) * k;
+      if (x <= -20 || y <= -20 || x >= w + 20 || y >= h + 20) continue;
+      pt.p[0] = x;
+      pt.p[1] = y;
+      pt.r = pt.size * scale;
+      points.push(pt);
+    }
+    paintHeat(ctx, points, w, h, moving, k, a);
+  }
+  function marks(a) {
     const cluster = config.mode === 'cluster',
       list = [];
     for (const e of cluster ? a : byMagnitude(a)) {
@@ -310,7 +274,6 @@ export function map2d(canvas, arr, config = {}) {
         p: to(a.reduce((p, e) => [p[0] + e.lon / a.length, p[1] + e.lat / a.length], [0, 0])),
       }));
     }
-    if (paintHeat) (moving ? movingHeat : paintHeat)(ctx, list, w, h);
     if (cluster) data.sort((a, b) => a.e.mag - b.e.mag);
     for (const pt of data) {
       const {
@@ -325,7 +288,6 @@ export function map2d(canvas, arr, config = {}) {
               (config.preview ? 0.8 : 1) *
               Math.min(1, Math.max(0.48, k / 18)));
       points.push(pt);
-      if (paintHeat) continue;
       ctx.globalAlpha = selected && selected !== e.id ? 0.32 : 0.85;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -382,11 +344,28 @@ export function map2d(canvas, arr, config = {}) {
     ctx.fill();
     ctx.stroke();
   }
+  let lastDraw = -Infinity;
+  // Time the final full-size draw from the last motion frame. A delayed
+  // animation callback must not consume the timer and skip the motion frame.
+  function settle() {
+    settleHeat = null;
+    if (dead || drawId != null) return;
+    const remaining = 90 - (performance.now() - lastDraw);
+    if (remaining > 0) settleHeat = setTimeout(settle, Math.ceil(remaining));
+    else {
+      heatMoving = false;
+      schedule();
+    }
+  }
   function draw(moving = false) {
     if (dead || !w || !h) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (paintHeat) {
+      lastDraw = performance.now();
+      if (moving && settleHeat == null) settleHeat = setTimeout(settle, 90);
+    }
     k = Math.min(w / 51, h / 21) * camera[2];
-    points = [];
+    points.length = 0;
     baseMap();
     if (split) {
       for (let i = 0; i < 2; i++) {
@@ -401,8 +380,9 @@ export function map2d(canvas, arr, config = {}) {
       }
       ctx.fillStyle = ink;
       ctx.fillRect(frac * w, 0, 1.6, h);
-    } else marks(current, moving);
-    const target = points.find((p) => p.e.id === selected);
+    } else if (paintHeat) density(current, moving);
+    else marks(current);
+    const target = selected && points.find((p) => p.e.id === selected);
     if (target) {
       const [x, y] = target.p;
       ctx.strokeStyle = '#c9562c';
@@ -439,19 +419,21 @@ export function map2d(canvas, arr, config = {}) {
   }
   ro.observe(canvas);
   resize();
-  function change(cam, done = true) {
-    // Scale only the soft density layer during a gesture. Labels, shapes, hit
-    // tests, settled frames and PNG capture always use the original dimensions.
-    if (paintHeat) {
-      clearTimeout(settleHeat);
-      settleHeat = setTimeout(() => {
-        settleHeat = null;
-        schedule();
-      }, 90);
-    }
+  function change(cam, done = true, continuous = false) {
     camera = [clamp(cam[0], 90, 146), clamp(cam[1], -16, 12), clamp(cam[2], 0.75, 120)];
-    schedule();
-    if (done) config.change?.(camera.map((v) => +v.toFixed(5)));
+    if (paintHeat) heatMoving = true;
+    // Supersede a late callback when a fresh input can already be drawn.
+    // Coalesce faster bursts into a single pending frame.
+    if (paintHeat && performance.now() - lastDraw >= 12) {
+      if (drawId != null) cancelAnimationFrame(drawId);
+      drawId = null;
+      draw(true);
+    } else schedule();
+    if (done)
+      config.change?.(
+        camera.map((v) => +v.toFixed(5)),
+        continuous,
+      );
   }
   function fly(x, y, z) {
     cancelAnimationFrame(animation);
@@ -467,14 +449,20 @@ export function map2d(canvas, arr, config = {}) {
     }
     animation = requestAnimationFrame(frame);
   }
-  function zoom(f, p = [w / 2, h / 2]) {
-    const origin = from(p),
+  function zoom(f, p = [w / 2, h / 2], continuous = false) {
+    // Several wheel events can arrive before k updates in the next draw.
+    const scale = Math.min(w / 51, h / 21) * camera[2],
+      origin = [camera[0] + (p[0] - w / 2) / scale, camera[1] - (p[1] - h / 2) / scale],
       z = clamp(camera[2] * f, 0.75, 120);
-    change([
-      origin[0] + ((camera[0] - origin[0]) * camera[2]) / z,
-      origin[1] + ((camera[1] - origin[1]) * camera[2]) / z,
-      z,
-    ]);
+    change(
+      [
+        origin[0] + ((camera[0] - origin[0]) * camera[2]) / z,
+        origin[1] + ((camera[1] - origin[1]) * camera[2]) / z,
+        z,
+      ],
+      true,
+      continuous,
+    );
   }
   function hit(p) {
     let closest,
@@ -607,7 +595,7 @@ export function map2d(canvas, arr, config = {}) {
       if (active.size === 2) {
         const [a, b] = active.values(),
           dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        zoom(dist / (pinch || dist));
+        zoom(dist / (pinch || dist), undefined, true);
         pinch = dist;
         moved = true;
         return;
@@ -664,7 +652,7 @@ export function map2d(canvas, arr, config = {}) {
   canvas.onwheel = (e) => {
     if (config.preview && !e.ctrlKey) return;
     e.preventDefault();
-    zoom(Math.exp(-e.deltaY * 0.002), coord(e));
+    zoom(Math.exp(-e.deltaY * 0.002), coord(e), true);
   };
   canvas.onkeydown = (e) => {
     if (e.key === '+' || e.key === '-') zoom(e.key === '+' ? 1.4 : 0.7);
@@ -805,7 +793,49 @@ export function spatial() {
   const plots = $$('canvas', d).map((el) => mountChart(el, el.dataset.key, a, { passive: true }));
   s.cleanDialog = () => plots.forEach((p) => p?.destroy());
 }
-export async function mountMap() {
+// Animate the live map on the compositor, without snapshotting the whole dashboard.
+function enterMap(canvas, origin) {
+  if (!origin || !canvas.animate || origin.bottom <= 0 || origin.top >= innerHeight) return;
+  const dest = canvas.getBoundingClientRect();
+  const scale = Math.min(origin.width / dest.width, origin.height / dest.height, 1);
+  if (!scale) return;
+  const dx = origin.left + origin.width / 2 - dest.left - dest.width / 2;
+  const dy = origin.top + origin.height / 2 - dest.top - dest.height / 2;
+  const motion = canvas.animate(
+    [
+      { transform: `translate(${dx}px,${dy}px) scale(${scale})`, opacity: 0.85 },
+      { transform: 'none', opacity: 1 },
+    ],
+    { duration: 150, easing: 'cubic-bezier(.2,.8,.3,1)' },
+  );
+  const finish = () => {
+    if (motion.playState === 'running') motion.finish();
+  };
+  for (const ev of ['pointerdown', 'wheel', 'keydown'])
+    canvas.addEventListener(ev, finish, { capture: true, once: true, passive: true });
+  const cleanup = () => {
+    for (const ev of ['pointerdown', 'wheel', 'keydown']) canvas.removeEventListener(ev, finish, true);
+  };
+  motion.onfinish = motion.oncancel = cleanup;
+  s.clean.push(() => {
+    motion.cancel();
+    cleanup();
+  });
+}
+export async function mountMap(origin) {
+  // Keep share/save parameters current during gestures. Batch history and disk writes.
+  let syncTimer;
+  function flushCamera() {
+    clearTimeout(syncTimer);
+    if (syncTimer != null) s.sync();
+    syncTimer = null;
+  }
+  listen(window, 'pagehide', flushCamera);
+  s.flushCamera = flushCamera;
+  s.clean.push(() => {
+    clearTimeout(syncTimer);
+    s.flushCamera = null;
+  });
   const m = mode(),
     canvas = $('#map'),
     box = $('#mapbox'),
@@ -823,9 +853,14 @@ export async function mountMap() {
       s.params.viewpoint = viewpoint;
       s.sync();
     },
-    change: (cam) => {
+    change: (cam, continuous) => {
       s.params.cam = cam;
-      s.sync();
+      clearTimeout(syncTimer);
+      if (continuous) syncTimer = setTimeout(flushCamera, 100);
+      else {
+        syncTimer = null;
+        s.sync();
+      }
     },
   };
   if (m === 'split') {
@@ -864,6 +899,7 @@ export async function mountMap() {
       return;
     }
   } else api = map2d(canvas, a, config);
+  enterMap(canvas, origin);
   const selected = s.events.find((e) => e.id === s.params.event);
   if (selected && !s.params.cam && !s.params.viewpoint) api.fly(...selected.xy, 6);
   for (const el of $$('[data-key]', box))

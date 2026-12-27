@@ -28,9 +28,13 @@ export const project = ([x, y]) => [(x - 94) * 20, (8 - y) * 20];
 export function geography(geo) {
   return geo.features.map(({ geometry }) => {
     const box = [Infinity, Infinity, -Infinity, -Infinity];
-    const d = geometry.coordinates
-      .flat()
-      .map((ring) => {
+    // Keep polygon rings together for even-odd fills. Smaller paths avoid
+    // expensive rasterization of an entire island group at some zoom levels.
+    const batches = [];
+    let batch = '',
+      vertices = 0;
+    for (const polygon of geometry.coordinates) {
+      for (const ring of polygon) {
         const points = ring.map((p) => {
           const [x, y] = project(p);
           box[0] = Math.min(box[0], x);
@@ -39,10 +43,17 @@ export function geography(geo) {
           box[3] = Math.max(box[3], y);
           return +x.toFixed(1) + ',' + +y.toFixed(1);
         });
-        return 'M' + points.join(' ') + 'Z';
-      })
-      .join('');
-    return { d, box };
+        batch += 'M' + points.join(' ') + 'Z';
+        vertices += ring.length;
+      }
+      if (vertices >= 768) {
+        batches.push(batch);
+        batch = '';
+        vertices = 0;
+      }
+    }
+    if (batch) batches.push(batch);
+    return { d: batches.join(''), box, batches };
   });
 }
 const coord = ([x, y]) => `${Math.abs(y).toFixed(2)}°${y < 0 ? 'S' : 'N'}  ${x.toFixed(2)}°E`;

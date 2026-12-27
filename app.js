@@ -144,24 +144,24 @@ function parse() {
 s.url = url;
 s.event = event;
 s.sync = () => {
-  history.replaceState(null, '', url());
-  save('session', url());
+  const path = url();
+  history.replaceState(null, '', path);
+  save('session', path);
 };
 s.go = (r, f = s.filters, p = {}, keep = false) => {
   if (!routes.includes(r)) return;
   if (r === s.route && r === 'map' && s.params.cam && !p.cam && p.mode === s.params.mode && !p.event)
     p = { ...p, cam: s.params.cam };
+  s.flushCamera?.();
   const next = url(r, f, p);
-  const shared = s.route === 'overview' && r === 'map' && !reduced() && document.startViewTransition;
-  const update = () => {
-    if (location.hash !== next) history.pushState(null, '', next);
-    const same =
-      keep && r === s.route && p.tab === s.params.tab && ['overview', 'analytics'].includes(r);
-    parse();
-    if (!same || !updateDashboard()) render(keep);
-  };
-  if (shared) document.startViewTransition(update);
-  else update();
+  const openingMap = s.route === 'overview' && r === 'map';
+  const origin = openingMap && !reduced() ? $('.map-preview')?.getBoundingClientRect() : null;
+  // Keep the same filtered rows and magnitude order when opening their full map.
+  const rows = openingMap && f === s.filters ? s.rows : null;
+  if (location.hash !== next) history.pushState(null, '', next);
+  const same = keep && r === s.route && p.tab === s.params.tab && ['overview', 'analytics'].includes(r);
+  parse();
+  if (!same || !updateDashboard()) render(keep, rows, origin);
 };
 function header() {
   const home = !s.route;
@@ -213,16 +213,17 @@ function updateDashboard() {
   save('session', url());
   return true;
 }
-function render(keep = false) {
+function render(keep = false, rows = null, origin = null) {
   preview = null;
   close();
   for (const fn of s.clean.splice(0)) fn();
   appearance();
-  s.rows = select(s.events, s.filters);
+  s.rows = rows ?? select(s.events, s.filters);
   header();
   document.title = pageName(s.route) + ' · SeismoNusa';
   if (!keep) scrollTo(0, 0);
   $('main').innerHTML = renderers[s.route]();
+  if (origin) $('.page.map').classList.add('from-overview');
   if (!keep) $('main').focus({ preventScroll: true });
   if (!s.route) mountLanding();
   else {
@@ -237,7 +238,7 @@ function render(keep = false) {
       case 'analytics':
         break;
       case 'map':
-        mountMap();
+        mountMap(origin);
         break;
       case 'comparison':
         mountComparison();

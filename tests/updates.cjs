@@ -146,6 +146,126 @@ const root = process.env.BASE_URL || 'http://127.0.0.1:4173/';
     });
     assert.ok(restored, 'Heatmap restores full resolution after motion');
     console.log('Full heatmap restored after zoom OK');
+    // Hold one animation callback past the normal settle delay. The next
+    // input should bypass it and still finish with the full-size layer.
+    const recovery = await page.evaluate(async () => {
+      const c = document.querySelector('#map'),
+        ctx = c.getContext('2d');
+      const box = c.getBoundingClientRect();
+      const wheel = (deltaY) =>
+        c.dispatchEvent(
+          new WheelEvent('wheel', {
+            clientX: box.x + box.width / 3,
+            clientY: box.y + box.height / 2,
+            deltaY,
+            cancelable: true,
+          }),
+        );
+      const before = c.toDataURL();
+      const raf = window.requestAnimationFrame,
+        cancel = window.cancelAnimationFrame;
+      const draw = ctx.drawImage,
+        now = performance.now.bind(performance);
+      const widths = [];
+      let held = false,
+        cancelled = false;
+      try {
+        ctx.drawImage = function (image, ...args) {
+          if (image instanceof HTMLCanvasElement) widths.push(args[2]);
+          return draw.call(this, image, ...args);
+        };
+        const start = now();
+        performance.now = () => start;
+        wheel(-12);
+        window.requestAnimationFrame = () => {
+          held = true;
+          return -1;
+        };
+        wheel(-12);
+        delete performance.now;
+        window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = (id) => {
+          if (id === -1) cancelled = true;
+          else cancel(id);
+        };
+        await new Promise((resolve) => setTimeout(resolve, 252));
+        wheel(24);
+        const immediate = widths.length;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return {
+          held,
+          cancelled,
+          immediate,
+          widths,
+          full: c.clientWidth,
+          restored: before === c.toDataURL(),
+        };
+      } finally {
+        delete performance.now;
+        window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = cancel;
+        ctx.drawImage = draw;
+      }
+    });
+    assert.ok(recovery.held && recovery.cancelled, 'Late frame should be superseded');
+    assert.equal(
+      recovery.immediate,
+      2,
+      'New zoom input should draw without waiting for the stale frame',
+    );
+    assert.equal(recovery.widths.at(-1), recovery.full);
+    assert.ok(recovery.restored, 'Off-center zoom should preserve the anchor and restore full detail');
+    console.log('Heatmap recovered from a delayed callback and restored the original view');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(root + '#/overview?years=%5B2024%5D', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.map-preview canvas');
+    await page.waitForTimeout(480);
+    const nav = await page.evaluate(async () => {
+      const { s, $ } = await import('./js/core.js');
+      const saved = s.rows;
+      $('.preview [data-act="goto:map"]').click();
+      const c = $('#map');
+      if (!c?.onwheel || !c.onpointerdown || saved !== s.rows)
+        throw Error('Map was not interactive on entry');
+      c.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -40, clientX: 320, clientY: 370, cancelable: true }),
+      );
+      const url = s.url();
+      const count = s.rows.length;
+      s.go('overview');
+      return { url, count };
+    });
+    assert.equal(nav.count, 620);
+    assert.match(nav.url, /cam=/);
+    await page.goBack();
+    await page.waitForSelector('#map');
+    assert.equal(new URL(page.url()).hash, nav.url);
+    console.log('Map accepts immediate zoom, retains the selection and restores camera on Back');
+    await page.goto(root + '#/map?mode=heat', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#map');
+    await page.waitForTimeout(550);
+    // Request an export in the same task as a zoom, before the gesture has settled.
+    const [png] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => {
+        document
+          .querySelector('#map')
+          .dispatchEvent(
+            new WheelEvent('wheel', { clientX: 510, clientY: 390, deltaY: -210, cancelable: true }),
+          );
+        document.querySelector('[data-act=mapPNG]').click();
+      }),
+    ]);
+    await page.waitForTimeout(230);
+    assert.match(page.url(), /cam=/);
+    const pixels = await page.evaluate(() => document.querySelector('#map').toDataURL().split(',')[1]);
+    const sharp = require('sharp');
+    const expected = await sharp(Buffer.from(pixels, 'base64')).raw().toBuffer();
+    const actual = await sharp(await png.path())
+      .raw()
+      .toBuffer();
+    assert.ok(actual.equals(expected), 'PNG should use the full-resolution settled heatmap');
+    console.log('Mid-zoom PNG matches full-resolution heatmap');
     assert.deepEqual(errors, []);
     console.log('Daily, weekly and monthly timeline with and without accumulation OK');
   } finally {

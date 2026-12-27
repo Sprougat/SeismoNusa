@@ -19,6 +19,7 @@ const root = process.env.BASE_URL || 'http://127.0.0.1:4173/';
         './index.html',
         './vendor/chart.js',
         './js/scene.js',
+        './js/heat.js',
         './vendor/three.js',
         './data/world.json',
         './data/region-index.json',

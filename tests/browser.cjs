@@ -313,6 +313,7 @@ fs.mkdirSync(dir, { recursive: true });
     const mobile = await browser.newContext({
       isMobile: true,
       hasTouch: true,
+      deviceScaleFactor: 2,
       viewport: { width: 390, height: 844 },
       reducedMotion: 'reduce',
     });
@@ -323,6 +324,40 @@ fs.mkdirSync(dir, { recursive: true });
     await touch.locator('[data-act=backStory]').tap();
     await touch.locator('.textlink').tap();
     await touch.locator('[data-act="mode:cluster"]').tap();
+    await touch.locator('[data-act="mode:heat"]').tap();
+    const heat = touch.locator('#map');
+    await heat.scrollIntoViewIfNeeded();
+    const rect = await heat.boundingBox();
+    const cx = rect.x + rect.width / 2,
+      cy = rect.y + rect.height / 2;
+    const session = await mobile.newCDPSession(touch);
+    const gesture = (type, points) =>
+      session.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y], i) => ({ x, y, id: i + 1 })),
+      });
+    const camera = () => touch.evaluate(async () => (await import('./js/core.js')).s.params.cam);
+    await gesture('touchStart', [
+      [cx - 42, cy],
+      [cx + 42, cy],
+    ]);
+    for (let d = 46; d <= 102; d += 4)
+      await gesture('touchMove', [
+        [cx - d, cy],
+        [cx + d, cy],
+      ]);
+    await gesture('touchEnd', []);
+    const zoomed = await camera();
+    assert.ok(zoomed[2] > 2.3 && zoomed[2] < 2.5, 'Pinch should update the heatmap scale');
+    await gesture('touchStart', [[cx, cy]]);
+    for (let d = 4; d <= 48; d += 4) await gesture('touchMove', [[cx - d, cy + d]]);
+    await gesture('touchEnd', []);
+    const panned = await camera();
+    assert.ok(
+      panned[0] > zoomed[0] && panned[1] > zoomed[1] && panned[2] === zoomed[2],
+      'Pan should preserve zoom',
+    );
+    console.log('Touch pinch and pan on heatmap OK');
     await mobile.close();
     // Intercept the actual data request, with no service worker or cached response.
     const blocked = await browser.newPage({ serviceWorkers: 'block' });
